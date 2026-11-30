@@ -7,7 +7,7 @@
 <meta name="description" content="Render fotorealistici dei modelli per la stampa 3D (STL, 3MF, OBJ) da pubblicare su MakerWorld: ambienti, inquadrature, colori dei filamenti. Tutto nel browser.">
 <meta name="theme-color" content="#f6f5f2">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f343b'/%3E%3Cpath d='M16 7l8 4.5v9L16 25l-8-4.5v-9z M8 11.5l8 4.5 8-4.5 M16 16v9' fill='none' stroke='%23f6f5f2' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=mx31ysh6">
+<link rel="stylesheet" href="style.css?v=mx32x9w2">
 <script type="importmap">
 { "imports": {
   "three": "./lib/three.module.js",
@@ -86,13 +86,31 @@
     <p class="note" id="envHint"></p>
     <div class="field" id="tintRow" hidden><span id="tintLabel">Tinta</span><input type="color" id="tint"></div>
 
-    <h3>Colori</h3>
+    <h3 class="h3row">Colori
+      <span class="undo">
+        <button type="button" class="btn ghost icon" id="btnUndo" title="Annulla (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+        <button type="button" class="btn ghost icon" id="btnRedo" title="Ripeti (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+      </span>
+    </h3>
+    <div class="seg full tools3" id="toolSeg">
+      <button type="button" data-tool="orbit" title="Vista: ruota e scegli una parte col clic (V)"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9M12 3l3 3-3 3"/><circle cx="12" cy="12" r="2"/></svg>Vista</button>
+      <button type="button" data-tool="brush" title="Pennello: dipingi col colore scelto (B)"><svg viewBox="0 0 24 24"><path d="M14 4l6 6-8 8H6v-6z M4 20c2 0 3-1 3-3"/></svg>Pennello</button>
+      <button type="button" data-tool="bucket" title="Secchiello: riempie fino agli spigoli (F)"><svg viewBox="0 0 24 24"><path d="M5 11l7-7 7 7-7 7z M5 11h14 M20 15c0 1.5 1 2.5 1 3.5a1 1 0 0 1-2 0c0-1 1-2 1-3.5z"/></svg>Secchiello</button>
+    </div>
+    <div id="paintTools">
+      <div class="field" id="brushRow"><span>Pennello</span><input type="range" id="brushSize" min="0" max="100" step="1"><b class="val" id="brushVal"></b></div>
+      <div id="bucketRows">
+        <div class="field"><span title="Due facce vicine con un angolo maggiore fanno da bordo al riempimento">Angolo spigoli</span><input type="range" id="bucketAngle" min="2" max="90" step="1"><b class="val" id="angleVal"></b></div>
+        <label class="check"><input type="checkbox" id="bucketSame"> Fermati anche dove cambia colore</label>
+      </div>
+    </div>
+    <p class="note" id="toolNote"></p>
     <div class="slots" id="slots"></div>
     <div class="sw" id="palette"></div>
     <div class="row" id="slotTools">
+      <button type="button" class="btn" id="slotAdd" title="Nuovo colore da dipingere">+ Colore</button>
       <button type="button" class="btn" id="slotSplit" title="Divide il colore scelto nei suoi pezzi staccati, da colorare uno per uno">Dividi in pezzi</button>
     </div>
-    <p class="note">Clic sul modello per scegliere una parte, poi un colore.</p>
 
     <h3>Luce</h3>
     <div class="field"><span>Direzione</span><input type="range" id="lightRot" min="-180" max="180" step="5"></div>
@@ -118,6 +136,6 @@
 
 <div id="toast" class="toast"></div>
 <input type="file" id="fileModel" accept=".stl,.3mf,.obj" hidden>
-<script type="module" src="js/app.js?v=mx31ysh6"></script>
+<script type="module" src="js/app.js?v=mx32x9w2"></script>
 </body>
 </html>

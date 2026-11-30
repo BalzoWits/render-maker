@@ -1,9 +1,10 @@
-﻿// Render Maker: pannelli, apertura dei file, render e salvataggio delle immagini.
+// Render Maker: pannelli, apertura dei file, render e salvataggio delle immagini.
 import { zipSync } from 'three/addons/libs/fflate.module.js';
-import { Studio, DEFAULT_VIEWS } from './view.js?v=mx31ysh6';
-import { ENVS, ENV_THUMBS } from './envs.js?v=mx31ysh6';
-import { loadModel, splitParts } from './loaders.js?v=mx31ysh6';
-import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mx31ysh6';
+import { Studio, DEFAULT_VIEWS } from './view.js?v=mx32x9w2';
+import { ENVS, ENV_THUMBS } from './envs.js?v=mx32x9w2';
+import { loadModel } from './loaders.js?v=mx32x9w2';
+import { PaintModel } from './paint.js?v=mx32x9w2';
+import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mx32x9w2';
 
 const $ = id => document.getElementById(id);
 
@@ -25,17 +26,17 @@ const S = {
   view: 'tq', views: {},          // inquadrature modificate dall'utente (sostituiscono quelle di partenza)
   env: 'bianco', tints: {}, light: 0, exposure: 1,
   quality: 'good',
+  tool: 'orbit', brush: 3, angle: 30, sameColor: false, // colorazione: pennello (mm), secchiello (angolo degli spigoli)
   ...lsGet('rm.settings', {}),
 };
 const save = () => lsSet('rm.settings', S);
-let model = null;   // { name, bytes, kind, plates, plate, rot, slots }
+let model = null;   // { name, bytes, kind, plates, plate, rot, pm (PaintModel) }
 let selSlot = 0;
 let mode = 'preview';
 let moved = false;  // vista spostata rispetto all'inquadratura scelta
 let busy = null;    // { cancel } durante il salvataggio di tutte le inquadrature
 
 const studio = new Studio($('frame'));
-studio.onPick = i => { selectSlot(i); studio.flash(i); };
 studio.onCameraChange = () => { if (!applying && !moved) { moved = true; renderViews(); } };
 let applying = false;
 
@@ -159,24 +160,36 @@ $('lightRot').oninput = e => { S.light = +e.target.value; save(); applyEnvSoon()
 $('exposure').oninput = e => { S.exposure = +e.target.value; save(); studio.setExposure(S.exposure); };
 studio.setExposure(S.exposure);
 
-// ---------- colori ----------
+// ---------- colori: lista dei colori, pennello e secchiello ----------
+const pm = () => model && model.pm;
 function renderSlots() {
   const box = $('slots');
   box.innerHTML = '';
-  if (!model) { box.innerHTML = '<p class="note">Nessun modello aperto.</p>'; $('slotTools').hidden = true; return; }
-  model.slots.forEach((s, i) => {
+  $('slotTools').hidden = $('paintTools').hidden = !model;
+  if (!model) { box.innerHTML = '<p class="note">Nessun modello aperto.</p>'; return; }
+  const counts = pm().counts();
+  if (selSlot >= pm().slots.length) selSlot = 0;
+  pm().slots.forEach((s, i) => {
     const row = document.createElement('div');
     row.className = 'slot' + (i === selSlot ? ' on' : '');
-    const tri = Math.round(s.pos.length / 9);
-    row.innerHTML = `<span class="chip" style="background:${s.color}"><input type="color" value="${s.color}" title="Scegli il colore"></span><span class="nm"></span><span class="ct">${tri.toLocaleString('it-IT')} △</span>`;
+    row.innerHTML = `<span class="chip" style="background:${s.color}"><input type="color" value="${s.color}" title="Scegli il colore"></span><span class="nm"></span><span class="ct">${counts[i].toLocaleString('it-IT')} △</span>` +
+      (pm().slots.length > 1 ? `<button type="button" class="del" title="Togli questo colore (i suoi triangoli passano al primo colore della lista)">×</button>` : '');
     row.querySelector('.nm').textContent = s.name;
     const inp = row.querySelector('input');
-    inp.oninput = e => { setSlotColor(i, e.target.value, false); row.querySelector('.chip').style.background = e.target.value; };
+    inp.oninput = e => { studio.setColor(i, e.target.value); row.querySelector('.chip').style.background = e.target.value; };
     inp.onchange = () => persistModel();
+    const del = row.querySelector('.del');
+    if (del) del.onclick = e => {
+      e.stopPropagation();
+      pm().removeSlot(i, i === 0 ? 1 : 0);
+      if (selSlot >= i && selSlot > 0) selSlot--;
+      afterPaint();
+    };
     row.onclick = e => { if (e.target !== inp) { selectSlot(i); studio.flash(i); } };
     box.appendChild(row);
   });
-  $('slotTools').hidden = false;
+  $('slotAdd').disabled = !pm().canAddSlot();
+  updateUndo();
 }
 function selectSlot(i) {
   selSlot = i;
@@ -184,25 +197,84 @@ function selectSlot(i) {
   const r = $('slots').children[i];
   if (r) r.scrollIntoView({ block: 'nearest' });
 }
-function setSlotColor(i, c, redraw = true) {
-  model.slots[i].color = c;
+function setSlotColor(i, c) {
   studio.setColor(i, c);
-  if (redraw) { renderSlots(); persistModel(); }
+  renderSlots(); persistModel();
+}
+/** Dopo ogni modifica dei triangoli: anteprima, render, lista, memoria locale. */
+function afterPaint() {
+  studio.colorsChanged();
+  renderSlots();
+  persistModel();
 }
 $('palette').innerHTML = PALETTE.map(([c, n]) => `<button type="button" style="background:${c}" title="${n}" data-c="${c}"></button>`).join('');
 $('palette').onclick = e => { const c = e.target.dataset.c; if (c && model) setSlotColor(selSlot, c); };
+$('slotAdd').onclick = () => {
+  if (!model) return;
+  const i = pm().addSlot(PALETTE[(pm().slots.length + 3) % PALETTE.length][0]);
+  if (i < 0) return;
+  selSlot = i;
+  renderSlots(); persistModel();
+  if (S.tool === 'orbit') setTool('brush');
+  toast('Colore aggiunto: dipingilo col pennello o col secchiello');
+};
 $('slotSplit').onclick = () => {
   if (!model) return;
-  const s = model.slots[selSlot];
-  const parts = splitParts(s.pos, s.name, s.color);
-  if (parts.length < 2) { toast('Questa parte è un pezzo unico: non si può dividere'); return; }
-  parts.forEach((p, k) => { p.name = `${s.name} · ${k + 1}`; });
-  model.slots.splice(selSlot, 1, ...parts);
-  studio.setModel(model.slots, model.rot);
-  if (!moved) goView(S.view);
-  renderSlots(); persistModel();
-  toast(`Divisa in ${parts.length} pezzi`);
+  const n = pm().splitSlot(selSlot);
+  if (n < 2) { toast('Questo colore è un pezzo unico: non si può dividere'); return; }
+  afterPaint();
+  toast(`Diviso in ${n} pezzi`);
 };
+
+// strumenti
+function setTool(t) {
+  S.tool = t; save();
+  document.querySelectorAll('#toolSeg button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  $('brushRow').hidden = t !== 'brush';
+  $('bucketRows').hidden = t !== 'bucket';
+  $('toolNote').innerHTML = {
+    orbit: 'Clic sul modello per scegliere il colore di una parte.',
+    brush: 'Tieni premuto il tasto sinistro e passa sul modello. Tasto destro: ruota, rotella: zoom. Tasti <b>[</b> e <b>]</b>: dimensione.',
+    bucket: 'Clic su una faccia: si riempie fino agli spigoli più netti dell’angolo scelto. Tasto destro: ruota.',
+  }[t];
+  // si dipinge sull'anteprima
+  if (t !== 'orbit' && mode === 'render') setMode('preview');
+  studio.setTool(t);
+}
+document.querySelectorAll('#toolSeg button').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+const brushLabel = () => { $('brushVal').textContent = (S.brush < 10 ? S.brush.toFixed(1) : Math.round(S.brush)) + ' mm'; };
+// cursore logaritmico: 0,3 - 50 mm
+const brushFromSlider = v => Math.round(0.3 * Math.pow(50 / 0.3, v / 100) * 10) / 10;
+const sliderFromBrush = b => Math.round(Math.log(b / 0.3) / Math.log(50 / 0.3) * 100);
+function setBrush(mm) {
+  S.brush = Math.max(0.3, Math.min(50, mm)); save();
+  studio.brushMm = S.brush;
+  $('brushSize').value = sliderFromBrush(S.brush);
+  brushLabel();
+}
+$('brushSize').oninput = e => setBrush(brushFromSlider(+e.target.value));
+$('bucketAngle').oninput = e => { S.angle = +e.target.value; save(); $('angleVal').textContent = S.angle + '°'; };
+$('bucketSame').onchange = e => { S.sameColor = e.target.checked; save(); };
+
+studio.onPick = i => { selectSlot(i); studio.flash(i); };
+studio.onPaintStart = () => pm().snapshot();
+studio.onBrush = tris => { if (pm().paint(tris, selSlot)) studio.updateColors(); };
+studio.onPaintEnd = () => afterPaint();
+studio.onBucket = t => {
+  const n = pm().bucket(t, selSlot, S.angle, S.sameColor);
+  afterPaint();
+  if (n === 1) toast('Riempito un solo triangolo: prova ad alzare l’angolo degli spigoli');
+};
+
+// annulla / ripeti
+function updateUndo() {
+  $('btnUndo').disabled = !model || !pm().undoStack.length;
+  $('btnRedo').disabled = !model || !pm().redoStack.length;
+}
+function undo() { if (model && pm().undo()) afterPaint(); }
+function redo() { if (model && pm().redo()) afterPaint(); }
+$('btnUndo').onclick = undo;
+$('btnRedo').onclick = redo;
 
 // ---------- orientamento ----------
 document.querySelectorAll('[data-rot]').forEach(b => b.onclick = () => {
@@ -401,9 +473,11 @@ async function openFile(name, bytes, plate = null, restore = null) {
   await new Promise(r => setTimeout(r, 30));
   try {
     const r = restore || await loadModel(name, bytes.slice(0), { plate });
-    model = { name, bytes, kind: r.kind, plates: r.plates || [], plate: r.plate, rot: restore ? restore.rot : [0, 0, 0], slots: r.slots };
+    // dal browser: triangoli e colori salvati; dal file (o salvataggi vecchi): un elenco per colore
+    const paint = r.tri ? new PaintModel(r.pos, r.tri, r.slots) : PaintModel.fromSlots(r.slots);
+    model = { name, bytes, kind: r.kind, plates: r.plates || [], plate: r.plate, rot: restore ? restore.rot : [0, 0, 0], pm: paint };
     selSlot = 0;
-    studio.setModel(model.slots, model.rot);
+    studio.setModel(model.pm, model.rot);
     $('empty').hidden = true;
     renderModelInfo(); renderSlots(); showSize();
     moved = false;
@@ -434,7 +508,8 @@ function persistModel() {
   clearTimeout(persistT);
   persistT = setTimeout(() => {
     if (!model) return;
-    idbSet('model', { name: model.name, bytes: model.bytes, kind: model.kind, plates: model.plates, plate: model.plate, rot: model.rot, slots: model.slots.map(s => ({ name: s.name, color: s.color, pos: s.pos })) });
+    const p = model.pm;
+    idbSet('model', { name: model.name, bytes: model.bytes, kind: model.kind, plates: model.plates, plate: model.plate, rot: model.rot, pos: p.pos, tri: p.tri, slots: p.slots.map(s => ({ name: s.name, color: s.color })) });
   }, 400);
 }
 
@@ -446,12 +521,22 @@ renderEnvs();
 applyEnv();
 renderSlots();
 renderQuality();
+setBrush(S.brush);
+$('bucketAngle').value = S.angle; $('angleVal').textContent = S.angle + '°';
+$('bucketSame').checked = S.sameColor;
+setTool('orbit');
 (async () => {
   const m = await idbGet('model');
   if (m && m.slots && m.slots.length) openFile(m.name, m.bytes, m.plate, m);
 })();
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+  if (e.key === '[') { setBrush(S.brush / 1.25); return; }
+  if (e.key === ']') { setBrush(S.brush * 1.25); return; }
+  const tk = { v: 'orbit', b: 'brush', f: 'bucket' }[e.key.toLowerCase()];
+  if (tk && !e.ctrlKey && !e.metaKey) { setTool(tk); return; }
   const k = Object.keys(DEFAULT_VIEWS)[+e.key - 1];
   if (k) { S.view = k; save(); goView(k); }
 });

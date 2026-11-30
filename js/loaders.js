@@ -81,7 +81,7 @@ export function splitParts(pos, label, color = DEFAULT_COLOR) {
 }
 
 /** Saldatura dei vertici con la stessa posizione (griglia di 1 micron): tabella hash ad indirizzamento aperto. */
-function weld(pos) {
+export function weld(pos) {
   const nV = pos.length / 3;
   let size = 1; while (size < nV * 2) size <<= 1;
   const mask = size - 1;

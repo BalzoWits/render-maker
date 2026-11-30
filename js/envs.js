@@ -1,9 +1,11 @@
-﻿// Ambienti del render: superfici, luci e cielo. Il gruppo restituito si ruota insieme alla camera (come un
-// piatto girevole davanti al fondale): lo sfondo resta dietro al modello e la luce uguale in ogni inquadratura.
+﻿// Ambienti del render: superfici, luci e cielo. I fondali da studio girano insieme alla camera (come un piatto
+// girevole davanti al fondale): lo sfondo resta dietro al modello e la luce uguale in ogni inquadratura.
+// Gli ambienti "veri" (fixed: scrivania, muro, mensola, aperto) restano fermi come una stanza; davanti a un
+// muro la camera gira al massimo di maxAz gradi, per non uscire dai lati del muro.
 // Unita': metri. Il modello e' centrato in X/Z e appoggiato su Y = 0. U = misura di riferimento del modello.
 import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { texture } from './textures.js?v=mx31ysh6';
+import { texture } from './textures.js?v=mx32x9w2';
 
 let rectReady = false;
 
@@ -11,11 +13,11 @@ let rectReady = false;
 export const ENVS = {
   bianco:    { name: 'Fondale bianco', hint: 'Studio fotografico: fondale curvo bianco, luci morbide' },
   colorato:  { name: 'Fondale colorato', hint: 'Come il fondale bianco, con la tinta che scegli', tint: '#a9c4d4' },
-  muro:      { name: 'Muro', hint: 'Su un ripiano chiaro davanti a un muro, luce di finestra', tint: '#e6ddd0' },
-  scrivania: { name: 'Scrivania', hint: 'Piano in noce, muro sullo sfondo, luce calda laterale' },
-  mensola:   { name: 'Mensola', hint: 'Su una mensola di rovere appesa al muro, luce dall’alto', tint: '#ebe6dc' },
+  muro:      { name: 'Muro', hint: 'Su un ripiano chiaro davanti a un muro, luce di finestra. L’ambiente resta fermo mentre giri la vista', tint: '#e6ddd0', fixed: true, maxAz: 70 },
+  scrivania: { name: 'Scrivania', hint: 'Piano in noce con tazza, portapenne e quaderno, muro sullo sfondo, luce calda laterale. L’ambiente resta fermo mentre giri la vista', fixed: true, maxAz: 70 },
+  mensola:   { name: 'Mensola', hint: 'Su una mensola di rovere appesa al muro, luce dall’alto. L’ambiente resta fermo mentre giri la vista', tint: '#ebe6dc', fixed: true, maxAz: 45 },
   cemento:   { name: 'Cemento', hint: 'Fondale di cemento grigio, luce più dura: per pezzi tecnici' },
-  aperto:    { name: 'All’aperto', hint: 'Lastre di pietra, cielo e sole' },
+  aperto:    { name: 'All’aperto', hint: 'Lastre di pietra, cielo e sole. L’ambiente resta fermo mentre giri la vista', fixed: true },
   ombra:     { name: 'Solo ombra', hint: 'Sfondo trasparente con l’ombra sotto il modello (PNG da montare)' },
 };
 
@@ -128,6 +130,78 @@ function previewShadow(rig, az, el, U, target) {
   return L;
 }
 
+// ---------- oggetti da ufficio (misure reali, metri) ----------
+const shadowAll = g => { g.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; }); return g; };
+function mug() {
+  const g = new THREE.Group();
+  const r = 0.041, h = 0.095, t = 0.0045;
+  const prof = [[0.0005, 0], [r - 0.005, 0], [r - 0.001, 0.002], [r, 0.008], [r, h - 0.002], [r - 0.0015, h], [r - t + 0.0005, h], [r - t, h - 0.004], [r - t, 0.012], [r - t - 0.006, 0.009], [0.0005, 0.009]]
+    .map(([x, y]) => new THREE.Vector2(x, y));
+  const glaze = new THREE.MeshPhysicalMaterial({ color: '#3d4b58', roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05 });
+  g.add(new THREE.Mesh(new THREE.LatheGeometry(prof, 64), glaze));
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.0065, 16, 32, Math.PI), glaze);
+  handle.rotation.z = Math.PI / 2;
+  handle.position.set(-r + 0.002, h * 0.52, 0);
+  g.add(handle);
+  return shadowAll(g);
+}
+function penHolder() {
+  const g = new THREE.Group();
+  const r = 0.036, h = 0.1;
+  const prof = [[0.0005, 0], [r, 0], [r, h], [r - 0.002, h], [r - 0.002, 0.003], [0.0005, 0.003]].map(([x, y]) => new THREE.Vector2(x, y));
+  g.add(new THREE.Mesh(new THREE.LatheGeometry(prof, 48), new THREE.MeshStandardMaterial({ color: '#26282b', roughness: 0.45, metalness: 0.7 })));
+  // penne e una matita, appoggiate sul fondo e inclinate verso il bordo
+  const items = [
+    { c: '#1f4fa8', len: 0.142, r: 0.0048, ax: 0.10, az: 0.06, x: 0.008, z: -0.006 },
+    { c: '#1b1b1d', len: 0.138, r: 0.0046, ax: -0.08, az: 0.11, x: -0.01, z: 0.004 },
+    { c: '#d24b2b', len: 0.140, r: 0.0047, ax: 0.03, az: -0.13, x: 0.002, z: 0.012 },
+    { c: '#f2c230', len: 0.165, r: 0.0042, ax: -0.13, az: -0.05, x: -0.004, z: -0.012, pencil: true },
+  ];
+  for (const p of items) {
+    const pen = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(p.r, p.r, p.len, p.pencil ? 6 : 24), new THREE.MeshPhysicalMaterial({ color: p.c, roughness: p.pencil ? 0.55 : 0.25, clearcoat: p.pencil ? 0 : 0.6 }));
+    body.position.y = p.len / 2;
+    pen.add(body);
+    // cappuccio / punta in alto
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(p.r * (p.pencil ? 1 : 1.08), p.r * (p.pencil ? 1 : 1.08), p.pencil ? 0.012 : 0.05, p.pencil ? 6 : 24),
+      new THREE.MeshStandardMaterial({ color: p.pencil ? '#c9c9c9' : '#d8d8d8', roughness: 0.3, metalness: p.pencil ? 0.8 : 0.9 }));
+    cap.position.y = p.len - (p.pencil ? 0.006 : 0.025) + (p.pencil ? 0 : 0.001);
+    if (!p.pencil) cap.material.color.set(p.c).multiplyScalar(0.85), cap.material.metalness = 0.1;
+    pen.add(cap);
+    if (p.pencil) { const er = new THREE.Mesh(new THREE.CylinderGeometry(p.r * 0.95, p.r * 0.95, 0.01, 16), new THREE.MeshStandardMaterial({ color: '#e58a9a', roughness: 0.8 })); er.position.y = p.len + 0.005; pen.add(er); }
+    pen.position.set(p.x, 0.004, p.z);
+    pen.rotation.set(p.ax, 0, p.az);
+    g.add(pen);
+  }
+  return shadowAll(g);
+}
+function notebook() {
+  const g = new THREE.Group();
+  const w = 0.148, d = 0.21, t = 0.0013;
+  const cover = new THREE.MeshStandardMaterial({ color: '#2f4f5a', roughness: 0.75 });
+  const paper = new THREE.MeshStandardMaterial({ color: '#f1ece0', roughness: 0.9 });
+  const bot = new THREE.Mesh(new THREE.BoxGeometry(w, t, d), cover); bot.position.y = t / 2;
+  const pages = new THREE.Mesh(new THREE.BoxGeometry(w - 0.003, 0.011, d - 0.004), paper); pages.position.set(0.0015, t + 0.0055, 0);
+  const top = new THREE.Mesh(new THREE.BoxGeometry(w, t, d), cover); top.position.y = t * 1.5 + 0.011;
+  const band = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.0142, d + 0.0012), new THREE.MeshStandardMaterial({ color: '#141516', roughness: 0.6 }));
+  band.position.set(w / 2 - 0.018, 0.0071, 0);
+  g.add(bot, pages, top, band);
+  return shadowAll(g);
+}
+/**
+ * Tazza a sinistra dietro, portapenne a destra dietro, quaderno a sinistra davanti: sempre oltre l'ingombro
+ * del modello (rxz) piu' un margine, cosi' non lo toccano mai e dalle inquadrature di 3/4 da destra non lo coprono.
+ */
+function deskProps(rxz) {
+  const g = new THREE.Group();
+  const gap = Math.max(0.04, 0.3 * rxz);
+  const m = mug(); m.position.set(-(rxz + gap + 0.05), 0, -(rxz + gap + 0.09)); m.rotation.y = 0.5;
+  const p = penHolder(); p.position.set(rxz + gap + 0.05, 0, -(rxz + gap + 0.14));
+  const n = notebook(); n.position.set(-(rxz + gap + 0.1), 0, 0.2 * rxz + 0.02); n.rotation.y = 0.32;
+  g.add(m, p, n);
+  return g;
+}
+
 /** Luci da studio: principale a sinistra, riempimento a destra, controluce dall'alto dietro. */
 function studioRig(rig, U, target, k = 1, hardKey = false) {
   if (hardKey) sun(rig, -55, 36, 2.0 * k, '#fffaf2', U, target);
@@ -189,19 +263,41 @@ export function buildEnv(key, o) {
       const wallZ = desk ? -Math.max(8 * U, depth + 5 * U) : -Math.max(2.2 * U, depth + 0.8 * U);
       const top = desk ? texMat('wood', 0.5, '#ffffff', 0.5) : texMat('plaster', 0.6, '#e9e6e1', 0.7);
       const d = 30 * U;
-      const s = slab(40 * U, d, Math.max(0.02, 0.6 * U), desk ? 0.3 : 0.5, top);
+      // stanza chiusa: piano da parete a parete, muro di fondo e due pareti laterali (la camera gira fino a 70°)
+      const side = 30 * U;
+      const s = slab(2 * side, d, Math.max(0.02, 0.6 * U), desk ? 0.3 : 0.5, top);
       s.position.z = wallZ + d / 2;
       s.receiveShadow = true;
       group.add(s);
-      const w = wall(60 * U, 30 * U, 1, texMat('plaster', 1, desk ? '#d9d4cc' : tint, 0.95));
+      if (desk) group.add(deskProps(depth));
+      const wallMat = texMat('plaster', 1, desk ? '#d9d4cc' : tint, 0.95);
+      const w = wall(2 * side, 30 * U, 1, wallMat);
       w.position.set(0, 15 * U - 1.5 * U, wallZ);
       w.receiveShadow = true;
       group.add(w);
+      // pareti laterali; in quella di sinistra una finestra grande da cui entra il sole (che arriva da sinistra,
+      // alto 26-32 gradi: i suoi raggi escono dalla parete a circa 15-23 U d'altezza)
+      const zMin = wallZ, zMax = wallZ + d + 40 * U, yMin = -1.5 * U, yMax = 28.5 * U;
+      const piece = (sx, z0, z1, y0, y1) => {
+        if (z1 - z0 <= 1e-6 || y1 - y0 <= 1e-6) return;
+        const p = wall(z1 - z0, y1 - y0, 1, wallMat);
+        p.rotation.y = -sx * Math.PI / 2;
+        p.position.set(sx * side, (y0 + y1) / 2, (z0 + z1) / 2);
+        p.receiveShadow = true;
+        group.add(p);
+      };
+      piece(1, zMin, zMax, yMin, yMax);
+      const hz0 = Math.max(zMin, -6 * U), hz1 = Math.min(zMax, 32 * U), hy0 = 7 * U, hy1 = 26.5 * U;
+      piece(-1, zMin, zMax, yMin, hy0);
+      piece(-1, zMin, zMax, hy1, yMax);
+      piece(-1, zMin, hz0, hy0, hy1);
+      piece(-1, hz1, zMax, hy0, hy1);
       sun(rig, desk ? -70 : -55, desk ? 26 : 32, desk ? 2.6 : 2.3, '#fff0d8', U, target);
       rect(rig, 50, 18, 8 * U, 6 * U, 5 * U, 1.3, '#f2f6ff', target);
       env = gradientEnv([0.62, 0.66, 0.74], [0.75, 0.7, 0.62], [0.35, 0.3, 0.25]);
-      envI = 0.5;
-      exposure = 1.0;
+      // la luce del cielo ora entra solo dalla finestra: piu' forte
+      envI = 1.0;
+      exposure = 1.1;
       break;
     }
     case 'mensola': {

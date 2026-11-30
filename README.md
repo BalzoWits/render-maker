@@ -3,8 +3,8 @@
 Render fotorealistici dei modelli per la stampa 3D, da pubblicare su MakerWorld. Tutto nel browser: il file non viene caricato da nessuna parte.
 
 - **Modelli**: STL, OBJ e 3MF. Dai 3MF di Bambu Studio / PrusaSlicer prende i colori dei filamenti, gli estrusori di oggetti e parti, la pittura multicolore (triangolo per triangolo) e i piatti. STL e OBJ si dividono nei pezzi staccati.
-- **Colori**: un colore per filamento o per pezzo, si cambia dalla lista o cliccando il modello; "Dividi in pezzi" separa un colore nei suoi pezzi.
-- **Ambienti**: fondale bianco, fondale colorato, muro, scrivania, mensola, cemento, all'aperto, solo ombra (PNG trasparente: due passate, con e senza modello, più la sagoma). L'ambiente gira con la camera, come un piatto girevole davanti al fondale.
+- **Colori come in Bambu Studio**: un colore per triangolo. Pennello (sfera attorno al punto, solo facce visibili; tasti [ e ]), secchiello che si ferma sugli spigoli piu' netti dell'angolo scelto (opzione: anche dove cambia colore), + Colore, Dividi in pezzi, annulla/ripeti (Ctrl+Z / Ctrl+Y). Tasti V / B / F per Vista, Pennello, Secchiello. Il pennello segue i triangoli del modello (non li suddivide come Bambu Studio).
+- **Ambienti**: fondale bianco, fondale colorato, muro, scrivania, mensola, cemento, all'aperto, solo ombra (PNG trasparente: due passate, con e senza modello, più la sagoma). I fondali girano con la camera (piatto girevole); scrivania, muro, mensola e aperto restano fermi come una stanza, con rotazione limitata davanti al muro. Scrivania e muro sono stanze chiuse con una finestra a sinistra da cui entra il sole; sulla scrivania tazza, portapenne e quaderno a misura reale, sempre fuori dall'ingombro del modello.
 - **Inquadrature**: Fronte, ¾, Lato, Alto, Dettaglio (tasti 1-5); si spostano col mouse e "Aggiorna inquadratura" le tiene.
 - **Formato**: 1:1, 4:3, 3:4, 16:9, 9:16 o libero, lato lungo fino a 4096 px.
 - **Render**: path tracing su WebGPU con pulizia del rumore (lo stesso motore di Pianta); ripiego su WebGL. "Tutte le inquadrature" salva uno ZIP.
