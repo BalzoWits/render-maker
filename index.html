@@ -7,7 +7,7 @@
 <meta name="description" content="Render fotorealistici dei modelli per la stampa 3D (STL, 3MF, OBJ) da pubblicare su MakerWorld: ambienti, inquadrature, colori dei filamenti. Tutto nel browser.">
 <meta name="theme-color" content="#f6f5f2">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f343b'/%3E%3Cpath d='M16 7l8 4.5v9L16 25l-8-4.5v-9z M8 11.5l8 4.5 8-4.5 M16 16v9' fill='none' stroke='%23f6f5f2' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=mx33re0j">
+<link rel="stylesheet" href="style.css?v=mx36m8io">
 <script type="importmap">
 { "imports": {
   "three": "./lib/three.module.js",
@@ -61,6 +61,14 @@
       <div class="bar"><i id="statusBar"></i></div>
       <button type="button" class="btn small" id="btnCancel" hidden>Annulla</button>
     </div>
+    <div class="campad" id="campad" hidden title="Sposta la camera (anche con le frecce della tastiera; + e − per avvicinare)">
+      <button type="button" data-n="0,1" class="up" aria-label="Su">▲</button>
+      <button type="button" data-n="-1,0" class="lt" aria-label="Sinistra">◀</button>
+      <button type="button" data-n="1,0" class="rt" aria-label="Destra">▶</button>
+      <button type="button" data-n="0,-1" class="dn" aria-label="Giù">▼</button>
+      <button type="button" data-z="0.94" class="zi" aria-label="Avvicina">+</button>
+      <button type="button" data-z="1.064" class="zo" aria-label="Allontana">−</button>
+    </div>
     <div class="dropzone" id="dropzone" hidden>Rilascia il file per aprirlo</div>
   </div>
   <aside class="panel" id="panel">
@@ -85,6 +93,10 @@
     <div class="envs" id="envs"></div>
     <p class="note" id="envHint"></p>
     <div class="field" id="tintRow" hidden><span id="tintLabel">Tinta</span><input type="color" id="tint"></div>
+    <div class="seg full" id="nightSeg" title="Di sera le luci dell'ambiente si abbassano e le lampade fanno la scena">
+      <button type="button" data-night="0">☀ Giorno</button>
+      <button type="button" data-night="1">☾ Sera</button>
+    </div>
 
     <h3>Oggetti</h3>
     <div class="slots" id="items"></div>
@@ -101,6 +113,15 @@
     </div>
     <button type="button" class="btn ghost small" id="propsReset" hidden title="Rimette tazza, portapenne e quaderno attorno agli oggetti">Rimetti a posto gli oggetti della scrivania</button>
     <p class="note" id="itemNote"></p>
+    <div id="lampBox" hidden>
+      <label class="check"><input type="checkbox" id="lampOn"> <b>È una lampada</b></label>
+      <div id="lampRows">
+        <p class="note">Il diffusore sono i colori con la lampadina accesa 💡 nella lista dei colori qui sotto.</p>
+        <div class="field"><span>Lampadina: altezza</span><input type="range" id="lampH" min="0" max="100" step="1"><b class="val" id="lampHVal"></b></div>
+        <div class="field"><span>Potenza</span><input type="range" id="lampPow" min="0.1" max="4" step="0.05"><b class="val" id="lampPowVal"></b></div>
+        <div class="field"><span>Colore luce</span><input type="range" id="lampTemp" min="1800" max="6500" step="100"><b class="val" id="lampTempVal"></b></div>
+      </div>
+    </div>
 
     <h3 class="h3row">Colori
       <span class="undo">
@@ -140,6 +161,8 @@
       <button type="button" data-q="high">Alta</button>
     </div>
     <p class="note" id="engineInfo"></p>
+    <div class="field"><span title="Profondità di campo nel render di Blender: a fuoco l'oggetto scelto (o tutti), lo sfondo sfocato">Sfocatura sfondo (Blender)</span>
+      <select id="dofSel"><option value="0">Nessuna</option><option value="16">Leggera</option><option value="8">Media</option><option value="4">Forte</option></select></div>
     <button type="button" class="btn wide" id="btnBlender" title="Scarica la scena per Blender: oggetti, ambiente, luci, camera e impostazioni di Cycles già pronte">
       <svg viewBox="0 0 24 24"><circle cx="14" cy="13" r="6"/><circle cx="14" cy="13" r="2"/><path d="M3 9h7M6 5.5l5 4"/></svg>Esporta per Blender
     </button>
@@ -149,6 +172,6 @@
 
 <div id="toast" class="toast"></div>
 <input type="file" id="fileModel" accept=".stl,.3mf,.obj" hidden>
-<script type="module" src="js/app.js?v=mx33re0j"></script>
+<script type="module" src="js/app.js?v=mx36m8io"></script>
 </body>
 </html>

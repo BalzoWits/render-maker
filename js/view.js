@@ -5,8 +5,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
-import { buildEnv, defaultProps, ENVS } from './envs.js?v=mx33re0j';
-import { createTracer } from './tracer.js?v=mx33re0j';
+import { buildEnv, defaultProps, ENVS } from './envs.js?v=mx36m8io';
+import { createTracer } from './tracer.js?v=mx36m8io';
 
 const FOV = 30;
 const deg = d => d * Math.PI / 180, rad2deg = r => r * 180 / Math.PI;
@@ -23,6 +23,31 @@ export const DEFAULT_VIEWS = {
 };
 
 let nextId = 1;
+
+/** Colore di una lampadina dalla temperatura (kelvin), approssimazione di Tanner Helland. */
+export function kelvinColor(k) {
+  const t = k / 100;
+  const r = t <= 66 ? 255 : 329.698727446 * Math.pow(t - 60, -0.1332047592);
+  const g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * Math.pow(t - 60, -0.0755148492);
+  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307;
+  const c = v => Math.max(0, Math.min(255, v)) / 255;
+  return new THREE.Color().setRGB(c(r), c(g), c(b), THREE.SRGBColorSpace);
+}
+export const DEFAULT_LAMP = { on: false, diffuser: [], h: 0.35, power: 1, temp: 2700 };
+// anteprima: candele della lampadina e luminosita' del diffusore; render: radianza del diffusore
+const BULB_CD = 0.004, GLOW_PREVIEW = 0.9, GLOW_TRACE = 3;
+
+/** Materiale dell'anteprima: colori per vertice + "glow" (1 sui triangoli del diffusore di una lampada). */
+function modelMaterial() {
+  const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.42, metalness: 0, side: THREE.DoubleSide, emissive: 0x000000 });
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float glow;\nvarying float vGlow;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGlow;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vGlow * vColor.rgb;');
+  };
+  return m;
+}
 
 export class Studio {
   constructor(frame) {
@@ -107,7 +132,7 @@ export class Studio {
    * per metterlo accanto agli altri, meta (dati dell'app) }. Restituisce l'oggetto.
    */
   addItem(it, rebuild = true) {
-    const item = { id: nextId++, name: it.name, pm: it.pm, meta: it.meta || {} };
+    const item = { id: nextId++, name: it.name, pm: it.pm, meta: it.meta || {}, lamp: { ...DEFAULT_LAMP, ...(it.lamp || {}) } };
     this._buildMesh(item);
     item.mesh.quaternion.fromArray(it.q || [0, 0, 0, 1]);
     if (it.p) item.mesh.position.set(it.p[0], 0, it.p[1]);
@@ -150,11 +175,15 @@ export class Studio {
     if (n !== g) g.dispose();
     n.scale(0.001, 0.001, 0.001);
     n.setAttribute('color', new THREE.BufferAttribute(new Float32Array(item.pm.n * 9), 3));
+    n.setAttribute('glow', new THREE.BufferAttribute(new Float32Array(item.pm.n * 3), 1));
     n.computeBoundingBox(); n.computeBoundingSphere();
     // albero per trovare in fretta i triangoli sotto il mouse e sotto il pennello (aggiunge solo un indice)
     n.boundsTree = new MeshBVH(n);
-    if (!this.modelMat) this.modelMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.42, metalness: 0, side: THREE.DoubleSide });
-    const mesh = new THREE.Mesh(n, this.modelMat);
+    const mesh = new THREE.Mesh(n, modelMaterial());
+    // lampadina (anteprima: luce senza ombre, cosi' passa attraverso il diffusore chiuso)
+    item.bulb = new THREE.PointLight(0xffffff, 0, 0, 2);
+    item.bulb.castShadow = false;
+    mesh.add(item.bulb);
     mesh.raycast = acceleratedRaycast;
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.userData.item = item;
@@ -215,8 +244,42 @@ export class Studio {
       a[o] = a[o + 3] = a[o + 6] = c.r; a[o + 1] = a[o + 4] = a[o + 7] = c.g; a[o + 2] = a[o + 5] = a[o + 8] = c.b;
     }
     attr.needsUpdate = true;
+    this._updateLamp(item);
     this.dirty = true;
   }
+  /** Diffusore (triangoli che si illuminano) e lampadina dell'oggetto, in anteprima. */
+  _updateLamp(item) {
+    const L = item.lamp, pm = item.pm, geo = item.mesh.geometry;
+    const glow = geo.attributes.glow, g = glow.array;
+    const on = L.on && L.diffuser.length > 0;
+    const dif = new Uint8Array(pm.slots.length);
+    if (on) for (const i of L.diffuser) if (i < dif.length) dif[i] = 1;
+    for (let t = 0; t < pm.n; t++) g[t * 3] = g[t * 3 + 1] = g[t * 3 + 2] = dif[pm.tri[t]];
+    glow.needsUpdate = true;
+    // la plastica bianca accesa sembra quasi bianca: luce della lampadina schiarita (la tinta la mette il colore)
+    const col = kelvinColor(L.temp), glowCol = col.clone().lerp(new THREE.Color(1, 1, 1), 0.45);
+    item.mesh.material.emissive.copy(on ? glowCol : new THREE.Color(0));
+    item.mesh.material.emissiveIntensity = GLOW_PREVIEW * L.power * (this.night ? 1 : 0.6);
+    const bb = geo.boundingBox;
+    item.bulb.position.set(0, bb.min.y + L.h * (bb.max.y - bb.min.y), 0);
+    item.bulb.color.copy(col);
+    item.bulb.intensity = on ? BULB_CD * L.power : 0;
+    this.dirty = true;
+  }
+  /** Impostazioni della lampada di un oggetto cambiate. */
+  setLamp(item, lamp) {
+    Object.assign(item.lamp, lamp);
+    this._updateLamp(item);
+    if (this.tracing) this._buildTraceScene();
+  }
+  /** Giorno o sera (luci dell'ambiente quasi spente). */
+  setNight(on) {
+    this.night = !!on;
+    for (const it of this.items) this._updateLamp(it);
+    this.rebuildEnv();
+  }
+  /** Posizione della lampadina nel mondo. */
+  bulbWorld(item) { item.mesh.updateMatrixWorld(); return item.bulb.getWorldPosition(new THREE.Vector3()); }
   /** Colore di uno slot dell'oggetto scelto cambiato. */
   setColor(i, color) {
     const it = this.selItem();
@@ -301,7 +364,7 @@ export class Studio {
   _envOpts(trace) {
     // gli oggetti da ufficio, la prima volta, si mettono attorno agli oggetti e poi restano dove sono
     if (this.envKey === 'scrivania' && !this.props) this.props = defaultProps(this.box);
-    return { U: this.U, box: this.box, rxz: this.rxz, tint: this.tint, light: this.light, props: this.props, trace };
+    return { U: this.U, box: this.box, rxz: this.rxz, tint: this.tint, light: this.light, props: this.props, night: this.night, trace };
   }
   rebuildEnv() {
     const selProp = this.selected && this.selected.prop;
@@ -380,6 +443,27 @@ export class Studio {
     this._followCamera(this.envObj.group);
     this.dirty = true;
     if (this.tracing) this._syncTrace(true);
+  }
+  /**
+   * Frecce: sposta camera e punto guardato insieme (dx destra/sinistra, dy su/giu', in frazioni della distanza),
+   * oppure avvicina/allontana (zoom < 1 avvicina).
+   */
+  nudge(dx, dy, zoom = 1) {
+    const cam = this.camera, t = this.controls.target;
+    const dist = cam.position.distanceTo(t);
+    if (zoom !== 1) {
+      const off = cam.position.clone().sub(t).multiplyScalar(zoom);
+      cam.position.copy(t).add(off);
+    } else {
+      cam.updateMatrixWorld();
+      const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+      const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+      const move = right.multiplyScalar(dx * dist).add(up.multiplyScalar(dy * dist));
+      cam.position.add(move); t.add(move);
+    }
+    this.controls.update();
+    this.dirty = true;
+    if (this.onCameraChange) this.onCameraChange();
   }
   /** Inquadratura attuale nello stesso formato (per salvarla al posto di quella di partenza). */
   currentView() {
@@ -585,7 +669,15 @@ export class Studio {
     scene.add(env.group);
     if (this.traceModel) for (const m of this.traceModel) m.geometry.dispose();
     this.traceModel = [];
-    if (withModel) for (const it of this.items) for (const m of this._slotMeshes(it)) { scene.add(m); this.traceModel.push(m); }
+    if (withModel) for (const it of this.items) {
+      for (const m of this._slotMeshes(it)) { scene.add(m); this.traceModel.push(m); }
+      // lampadina: illumina cio' che vede direttamente (es. il piano sotto una lampada aperta in basso)
+      if (it.lamp.on && it.lamp.diffuser.length) {
+        const b = new THREE.PointLight(kelvinColor(it.lamp.temp), BULB_CD * it.lamp.power, 0, 2);
+        b.position.copy(this.bulbWorld(it));
+        scene.add(b);
+      }
+    }
     scene.environment = env.env;
     scene.environmentIntensity = env.envIntensity;
     scene.background = env.background;
@@ -605,6 +697,13 @@ export class Studio {
     const counts = pm.counts();
     it.traceMats = pm.slots.map((s, i) => (it.traceMats && it.traceMats[i]) || new THREE.MeshPhysicalMaterial({ roughness: 0.42, metalness: 0, side: THREE.DoubleSide }));
     pm.slots.forEach((s, i) => it.traceMats[i].color.set(s.color));
+    // lampada: il diffusore emette luce (sul sito non si simula la luce che attraversa la plastica: lo fa Blender)
+    const L = it.lamp, lampOn = L.on && L.diffuser.length > 0, col = kelvinColor(L.temp);
+    pm.slots.forEach((s, i) => {
+      const m = it.traceMats[i], dif = lampOn && L.diffuser.includes(i);
+      m.emissive.copy(dif ? col.clone().lerp(new THREE.Color(1, 1, 1), 0.45).multiply(m.color) : new THREE.Color(0));
+      m.emissiveIntensity = dif ? GLOW_TRACE * L.power : 0;
+    });
     const bufs = counts.map(c => ({ p: new Float32Array(c * 9), n: new Float32Array(c * 9), o: 0 }));
     for (let t = 0; t < pm.n; t++) {
       const b = bufs[pm.tri[t]];

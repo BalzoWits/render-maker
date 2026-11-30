@@ -4,9 +4,34 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { zipSync, strToU8 } from 'three/addons/libs/fflate.module.js';
-import { buildEnv, ENVS } from './envs.js?v=mx33re0j';
+import { buildEnv, ENVS } from './envs.js?v=mx36m8io';
+import { kelvinColor } from './view.js?v=mx36m8io';
 
 const CATCHER = 'Fondale ombra';
+// cieli HDRI di Poly Haven (CC0) che lo script scarica: studio per i fondali, interno con finestre per le
+// stanze, cielo aperto per l'esterno. Se non si scaricano resta cielo.png.
+const HDRI = {
+  bianco: 'studio_small_08', colorato: 'studio_small_08', cemento: 'studio_small_08', ombra: 'studio_small_08',
+  scrivania: 'lebombo', muro: 'lebombo', mensola: 'lebombo', aperto: 'kloofendal_48d_partly_cloudy_puresky',
+};
+
+/**
+ * Densita' di diffusione (1/m) della plastica di una lampada. Un guscio sottile (rapporto volume/superficie
+ * piccolo) diffonde molto; un pezzo pieno (spesso: i modelli per la stampa "a vaso" sono solidi) diffonde meno,
+ * cosi' la luce della lampadina all'interno arriva comunque in superficie. Circa 1,5 / (volume / superficie).
+ */
+function scatterDensity(it) {
+  const p = it.mesh.geometry.attributes.position.array;
+  let vol = 0, area = 0;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), ab = new THREE.Vector3(), ac = new THREE.Vector3();
+  for (let i = 0; i < p.length; i += 9) {
+    a.fromArray(p, i); b.fromArray(p, i + 3); c.fromArray(p, i + 6);
+    vol += a.dot(b.clone().cross(c)) / 6;
+    area += ab.subVectors(b, a).cross(ac.subVectors(c, a)).length() / 2;
+  }
+  const ratio = Math.abs(vol) / Math.max(area, 1e-9);
+  return Math.round(Math.max(60, Math.min(6000, 1.5 / Math.max(ratio, 1e-5))));
+}
 
 /** Cielo (DataTexture a mezza precisione, lineare) -> PNG sRGB. */
 async function skyPng(tex) {
@@ -76,18 +101,33 @@ export async function exportBlender(studio, o) {
   const objs = new THREE.Group();
   objs.name = 'Oggetti';
   root.add(objs);
-  for (const it of studio.items) {
+  // i nomi dei materiali dicono allo script che cosa sono: "RM PLA ..." plastica, "RM diffusore ..." plastica
+  // traslucida di una lampada (con la sua densita' di diffusione in cfg.diffusers)
+  const diffusers = {}, lamps = [];
+  studio.items.forEach((it, k) => {
     const g = new THREE.Group();
     g.name = it.name;
+    const L = it.lamp, lampOn = L.on && L.diffuser.length > 0;
     for (const m of studio._slotMeshes(it)) {
       const i = it.traceMats.indexOf(m.material);
+      const dif = lampOn && L.diffuser.includes(i);
       m.name = `${it.name} - ${it.pm.slots[i] ? it.pm.slots[i].name : 'colore'}`;
+      m.userData = {}; // dati interni del sito: non vanno nel file
       m.material = m.material.clone();
-      m.material.name = `${it.name} - ${m.material.color.getHexString()}`;
+      m.material.emissive.set(0); m.material.emissiveIntensity = 0;
+      m.material.name = `RM ${dif ? 'diffusore' : 'PLA'} ${k + 1}.${i + 1} ${m.material.color.getHexString()}`;
+      if (dif) diffusers[m.material.name] = { density: scatterDensity(it) };
       g.add(m);
     }
     objs.add(g);
-  }
+    if (lampOn) {
+      const c = kelvinColor(L.temp);
+      lamps.push({ position: studio.bulbWorld(it).toArray(), color: [c.r, c.g, c.b].map(v => +v.toFixed(4)), power: L.power, temp: L.temp, radius: Math.max(0.002, Math.min(0.012, it.r * 0.12)) });
+    }
+  });
+  // messa a fuoco: l'oggetto scelto, se no il centro di tutti
+  const sel = studio.selItem();
+  const focus = sel ? new THREE.Box3().setFromObject(sel.mesh).getCenter(new THREE.Vector3()) : studio.center();
 
   const glb = await new GLTFExporter().parseAsync(root, { binary: true, onlyVisible: false, maxTextureSize: 2048 });
   for (const it of objs.children) for (const m of it.children) m.geometry.dispose();
@@ -100,9 +140,12 @@ export async function exportBlender(studio, o) {
     exposure: +o.exposure.toFixed(4),
     transparent: studio.envKey === 'ombra',
     catcher: studio.envKey === 'ombra' ? CATCHER : null,
-    camera: { position: cam.position.toArray(), target: studio.controls.target.toArray(), fov: cam.fov, near: cam.near },
+    camera: { position: cam.position.toArray(), target: studio.controls.target.toArray(), fov: cam.fov, near: cam.near, fstop: o.fstop || 0, focus: focus.toArray() },
     lights,
-    world: { strength: env.envIntensity, rotation: env.group.rotation.y },
+    lamps,
+    diffusers,
+    night: !!studio.night,
+    world: { strength: env.envIntensity, rotation: env.group.rotation.y, hdri: HDRI[studio.envKey] || null },
     environment: ENVS[studio.envKey].name,
     output: o.name + '-blender',
     blend: 'scena.blend',

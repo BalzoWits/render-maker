@@ -8,6 +8,9 @@ Render fotorealistici dei modelli per la stampa 3D, da pubblicare su MakerWorld.
 - **Più oggetti**: + Modello (o trascina altri file), Duplica, Elimina, Inquadra. In modalità Vista: trascini un oggetto e si sposta appoggiato sul piano; i tre anelli lo ruotano e poi ricade sul piano; fuori dagli oggetti giri la vista. Sulla scrivania si spostano anche tazza, portapenne e quaderno. La scena intera resta salvata nel browser.
 - **Ruota dei colori** con luminosità e codice HEX (la stessa di Pianta), più la tavolozza.
 - **Esporta per Blender**: ZIP con scena.glb, scena.json (camera, luci ad area e sole convertiti, impostazioni), cielo.png, setup_blender.py e un .bat che crea scena.blend (Cycles, GPU se c'è, denoise, gestione colore, shadow catcher per "solo ombra") e lo apre: in Blender basta F12. Provato con Blender 4.0.
+- **Lampade**: su un oggetto "È una lampada", i colori con 💡 sono il diffusore, lampadina con altezza, potenza e temperatura (K); ambiente Giorno/Sera. Sul sito il diffusore emette luce (approssimazione); in Blender è PLA traslucido vero (trasmissione satinata + volume che diffonde, densità dal rapporto volume/superficie: funziona sia coi gusci sia coi modelli pieni "a vaso").
+- **Realismo in Blender**: profondità di campo sull'oggetto scelto (Sfocatura sfondo), PLA con micro-rilievo/traslucenza/spigoli smussati, legno-intonaco-cemento-pietra con rilievo dalla texture, cielo HDRI di Poly Haven (CC0) scaricato al primo uso nella cartella hdri (senza rete resta cielo.png).
+- **Frecce della camera** in basso a sinistra (e frecce della tastiera, + e −).
 - **Inquadrature**: Fronte, ¾, Lato, Alto, Dettaglio (tasti 1-5); si spostano col mouse e "Aggiorna inquadratura" le tiene.
 - **Formato**: 1:1, 4:3, 3:4, 16:9, 9:16 o libero, lato lungo fino a 4096 px.
 - **Render**: path tracing su WebGPU con pulizia del rumore (lo stesso motore di Pianta); ripiego su WebGL. "Tutte le inquadrature" salva uno ZIP.

@@ -114,6 +114,17 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .hexrow { display: flex; gap: 6px; align-items: center; }
 .hexrow .chip { width: 30px; height: 30px; border-radius: 6px; border: 1px solid var(--line); flex: none; }
 .hexrow .hex { width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; font-family: ui-monospace, monospace; font-size: 13.5px; }
+/* frecce della camera */
+.campad { position: absolute; left: 14px; bottom: 14px; display: grid; grid-template: "zi up zo" 40px "lt c rt" 40px ". dn ." 40px / 40px 40px 40px; gap: 4px; }
+.campad button { border: 0; border-radius: 10px; background: rgba(255,255,255,0.88); box-shadow: 0 1px 4px rgba(0,0,0,0.2); font-size: 15px; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: none; color: var(--text); }
+.campad button:hover { background: #fff; }
+.campad button:active { background: var(--accent-soft); }
+.campad .up { grid-area: up; } .campad .dn { grid-area: dn; } .campad .lt { grid-area: lt; } .campad .rt { grid-area: rt; }
+.campad .zi { grid-area: zi; font-size: 19px; font-weight: 600; } .campad .zo { grid-area: zo; font-size: 19px; font-weight: 600; }
+#nightSeg { margin-top: 10px; }
+#lampBox { margin: 6px 0 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fbfaf7; }
+.slot .dif { border: 0; background: transparent; font-size: 15px; padding: 2px 4px; border-radius: 6px; cursor: pointer; filter: grayscale(1); opacity: 0.35; }
+.slot .dif.on { filter: none; opacity: 1; background: #fff3bf; }
 .btn.wide { width: 100%; margin-top: 10px; }
 #propsReset { margin: 2px 0 0 -6px; color: var(--accent); }
 .sw { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 2px; }

@@ -1,13 +1,13 @@
 // Render Maker: pannelli, apertura dei file, render e salvataggio delle immagini.
 import { zipSync } from 'three/addons/libs/fflate.module.js';
-import { Studio, DEFAULT_VIEWS } from './view.js?v=mx33re0j';
+import { Studio, DEFAULT_VIEWS } from './view.js?v=mx36m8io';
 import * as THREE from 'three';
-import { ENVS, ENV_THUMBS, PROP_NAMES } from './envs.js?v=mx33re0j';
-import { loadModel } from './loaders.js?v=mx33re0j';
-import { ColorWheel } from './colorwheel.js?v=mx33re0j';
-import { exportBlender } from './blender.js?v=mx33re0j';
-import { PaintModel } from './paint.js?v=mx33re0j';
-import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mx33re0j';
+import { ENVS, ENV_THUMBS, PROP_NAMES } from './envs.js?v=mx36m8io';
+import { loadModel } from './loaders.js?v=mx36m8io';
+import { ColorWheel } from './colorwheel.js?v=mx36m8io';
+import { exportBlender } from './blender.js?v=mx36m8io';
+import { PaintModel } from './paint.js?v=mx36m8io';
+import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mx36m8io';
 
 const $ = id => document.getElementById(id);
 
@@ -179,6 +179,22 @@ function renderSlots() {
     row.innerHTML = `<span class="chip" style="background:${s.color}"></span><span class="nm"></span><span class="ct">${counts[i].toLocaleString('it-IT')} △</span>` +
       (pm().slots.length > 1 ? `<button type="button" class="del" title="Togli questo colore (i suoi triangoli passano al primo colore della lista)">×</button>` : '');
     row.querySelector('.nm').textContent = s.name;
+    // lampada: questo colore fa da diffusore?
+    const it = studio.selItem();
+    if (it.lamp.on) {
+      const dif = document.createElement('button');
+      dif.type = 'button';
+      dif.className = 'dif' + (it.lamp.diffuser.includes(i) ? ' on' : '');
+      dif.textContent = '💡';
+      dif.title = 'Diffusore: questo colore si illumina (plastica traslucida)';
+      dif.onclick = e => {
+        e.stopPropagation();
+        const d = it.lamp.diffuser.includes(i) ? it.lamp.diffuser.filter(x => x !== i) : [...it.lamp.diffuser, i];
+        studio.setLamp(it, { diffuser: d });
+        renderSlots(); persistScene();
+      };
+      row.insertBefore(dif, row.querySelector('.ct'));
+    }
     const del = row.querySelector('.del');
     if (del) del.onclick = e => {
       e.stopPropagation();
@@ -315,6 +331,7 @@ function renderItems() {
     }
   }
   if (!box.children.length) box.innerHTML = '<p class="note">Nessun oggetto: apri o trascina un modello.</p>';
+  $('campad').hidden = !hasItems();
   const it = studio.selItem();
   for (const id of ['itemDup', 'itemDel', 'itemFrame']) $(id).disabled = !it;
   document.querySelectorAll('[data-rot]').forEach(b => { b.disabled = !it; });
@@ -324,7 +341,47 @@ function renderItems() {
     : it ? 'Trascina l’oggetto per spostarlo, gli anelli lo ruotano (dopo ricade appoggiato). Fuori dagli oggetti: giri la vista.'
       : 'Clic su un oggetto per sceglierlo, trascinalo per spostarlo. Fuori dagli oggetti: giri la vista.';
 }
-studio.onSelect = () => { selSlot = 0; renderItems(); renderSlots(); renderModelInfo(); };
+studio.onSelect = () => { selSlot = 0; renderItems(); renderSlots(); renderModelInfo(); renderLamp(); };
+
+// lampada dell'oggetto scelto
+function renderLamp() {
+  const it = studio.selItem();
+  $('lampBox').hidden = !it;
+  if (!it) return;
+  const L = it.lamp;
+  $('lampOn').checked = L.on;
+  $('lampRows').hidden = !L.on;
+  $('lampH').value = Math.round(L.h * 100); $('lampHVal').textContent = Math.round(L.h * 100) + '%';
+  $('lampPow').value = L.power; $('lampPowVal').textContent = L.power.toFixed(2).replace(/0$/, '') + '×';
+  $('lampTemp').value = L.temp; $('lampTempVal').textContent = L.temp + ' K';
+}
+$('lampOn').onchange = e => {
+  const it = studio.selItem();
+  if (!it) return;
+  const on = e.target.checked;
+  const ch = { on };
+  // prima volta: diffusore = il colore piu' chiaro (di solito il corpo bianco)
+  if (on && !it.lamp.diffuser.length) {
+    const lum = c => { const n = parseInt(c.slice(1), 16); return 0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255); };
+    let best = 0;
+    it.pm.slots.forEach((s, i) => { if (lum(s.color) > lum(it.pm.slots[best].color)) best = i; });
+    ch.diffuser = [best];
+  }
+  studio.setLamp(it, ch);
+  renderLamp(); renderSlots(); persistScene();
+  if (on && !S.night) toast('Lampada accesa: prova l’ambiente «Sera» per vederla risaltare', 4000);
+};
+let lampT;
+const lampInput = (id, key, f) => { $(id).oninput = e => { const it = studio.selItem(); if (!it) return; studio.setLamp(it, { [key]: f(+e.target.value) }); renderLamp(); clearTimeout(lampT); lampT = setTimeout(persistScene, 400); }; };
+lampInput('lampH', 'h', v => v / 100);
+lampInput('lampPow', 'power', v => v);
+lampInput('lampTemp', 'temp', v => v);
+
+// giorno / sera
+function renderNight() { document.querySelectorAll('#nightSeg button').forEach(b => b.classList.toggle('on', +b.dataset.night === (S.night ? 1 : 0))); }
+document.querySelectorAll('#nightSeg button').forEach(b => b.onclick = () => { S.night = b.dataset.night === '1'; save(); renderNight(); studio.setNight(S.night); });
+$('dofSel').value = String(S.dof ?? 8);
+$('dofSel').onchange = e => { S.dof = +e.target.value; save(); };
 studio.onItemsChanged = () => { renderItems(); persistScene(); };
 document.querySelectorAll('[data-rot]').forEach(b => b.onclick = () => studio.rotate90(+b.dataset.rot));
 $('itemAdd').onclick = () => { openMode = 'add'; $('fileModel').click(); };
@@ -332,7 +389,7 @@ $('itemDup').onclick = () => {
   const it = studio.selItem();
   if (!it) return;
   const pm = new PaintModel(it.pm.pos, it.pm.tri.slice(), it.pm.slots.map(s => ({ ...s })));
-  const copy = studio.addItem({ name: it.name, pm, meta: { ...it.meta }, q: it.mesh.quaternion.toArray() });
+  const copy = studio.addItem({ name: it.name, pm, meta: { ...it.meta }, lamp: JSON.parse(JSON.stringify(it.lamp)), q: it.mesh.quaternion.toArray() });
   studio.select(copy);
   if (!moved) goView(S.view);
   persistScene();
@@ -493,6 +550,20 @@ $('btnSaveAll').onclick = async () => {
     busy = null; lockUi(false); $('btnCancel').hidden = true;
   }
 };
+// frecce della camera: tenendo premuto il movimento continua
+for (const b of document.querySelectorAll('#campad button')) {
+  let timer = null;
+  const step = () => {
+    if (b.dataset.z) studio.nudge(0, 0, +b.dataset.z);
+    else { const [x, y] = b.dataset.n.split(',').map(Number); studio.nudge(x * 0.02, y * 0.02); }
+  };
+  const stop = () => { clearInterval(timer); timer = null; };
+  b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); step(); stop(); timer = setInterval(step, 40); });
+  b.addEventListener('pointerup', stop);
+  b.addEventListener('pointercancel', stop);
+  b.addEventListener('lostpointercapture', stop);
+}
+
 // esportazione per Blender (Cycles): campioni piu' alti di quelli del sito, Blender e' piu' veloce
 const BLENDER_SAMPLES = { draft: 128, good: 256, high: 1024 };
 $('btnBlender').onclick = async () => {
@@ -503,7 +574,7 @@ $('btnBlender').onclick = async () => {
   showStatus('Preparo il pacchetto per Blender…', null);
   try {
     const o = outSize();
-    const zip = await exportBlender(studio, { name: baseName(), samples: BLENDER_SAMPLES[S.quality], exposure: studio.envObj.exposure * studio.userExposure, width: o.w, height: o.h });
+    const zip = await exportBlender(studio, { name: baseName(), samples: BLENDER_SAMPLES[S.quality], exposure: studio.envObj.exposure * studio.userExposure, width: o.w, height: o.h, fstop: S.dof ?? 8 });
     download(zip, `${baseName()}-blender.zip`, 'application/zip');
     toast('Pacchetto per Blender scaricato: estrai lo ZIP e apri "Crea scena Blender.bat"', 5000);
   } catch (e) { console.error(e); toast('Errore: ' + (e.message || e), 5000); }
@@ -592,7 +663,7 @@ function persistScene() {
   clearTimeout(persistT);
   persistT = setTimeout(() => {
     idbSet('scene', {
-      items: studio.items.map(it => ({ name: it.name, meta: it.meta, pos: it.pm.pos, tri: it.pm.tri, slots: it.pm.slots.map(s => ({ name: s.name, color: s.color })), ...studio.itemPose(it) })),
+      items: studio.items.map(it => ({ name: it.name, meta: it.meta, pos: it.pm.pos, tri: it.pm.tri, slots: it.pm.slots.map(s => ({ name: s.name, color: s.color })), lamp: it.lamp, ...studio.itemPose(it) })),
       props: studio.props,
     });
   }, 400);
@@ -610,7 +681,7 @@ async function restoreScene() {
   }
   if (!sc || !sc.items || !sc.items.length) return;
   studio.setProps(sc.props);
-  for (const s of sc.items) studio.addItem({ name: s.name, pm: new PaintModel(s.pos, s.tri, s.slots), meta: s.meta || {}, q: s.q, p: s.p }, false);
+  for (const s of sc.items) studio.addItem({ name: s.name, pm: new PaintModel(s.pos, s.tri, s.slots), meta: s.meta || {}, lamp: s.lamp, q: s.q, p: s.p }, false);
   studio.sceneChanged();
   studio.select(studio.items[0]);
   $('empty').hidden = true;
@@ -624,8 +695,11 @@ renderFormats();
 studio.setSize(outSize().w, outSize().h);
 renderViews();
 renderEnvs();
+studio.night = !!S.night;
+renderNight();
 applyEnv();
 renderItems();
+renderLamp();
 renderSlots();
 renderQuality();
 setBrush(S.brush);
@@ -639,6 +713,9 @@ window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+  const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+  if (arrow && studio.items.length) { e.preventDefault(); studio.nudge(arrow[0] * 0.03, arrow[1] * 0.03); return; }
+  if ((e.key === '+' || e.key === '-') && studio.items.length) { studio.nudge(0, 0, e.key === '+' ? 0.94 : 1.064); return; }
   if (e.key === '[') { setBrush(S.brush / 1.25); return; }
   if (e.key === ']') { setBrush(S.brush * 1.25); return; }
   const tk = { v: 'orbit', b: 'brush', f: 'bucket' }[e.key.toLowerCase()];

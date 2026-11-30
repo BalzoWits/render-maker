@@ -1,13 +1,14 @@
-﻿// Ambienti del render: superfici, luci e cielo. I fondali da studio girano insieme alla camera (come un piatto
+// Ambienti del render: superfici, luci e cielo. I fondali da studio girano insieme alla camera (come un piatto
 // girevole davanti al fondale): lo sfondo resta dietro al modello e la luce uguale in ogni inquadratura.
 // Gli ambienti "veri" (fixed: scrivania, muro, mensola, aperto) restano fermi come una stanza; davanti a un
 // muro la camera gira al massimo di maxAz gradi, per non uscire dai lati del muro.
 // Unita': metri. Il modello e' centrato in X/Z e appoggiato su Y = 0. U = misura di riferimento del modello.
 import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { texture } from './textures.js?v=mx33re0j';
+import { texture } from './textures.js?v=mx36m8io';
 
 let rectReady = false;
+export const NIGHT = 0.06; // luci dell'ambiente di sera
 
 // tint: l'ambiente ha una tinta che si sceglie (fondale colorato, colore del muro)
 export const ENVS = {
@@ -97,7 +98,10 @@ function wall(w, h, tile, mat) {
 function texMat(key, tile, color = '#ffffff', rough = 0.8) {
   const t = texture(key).clone();
   t.needsUpdate = true;
-  return new THREE.MeshStandardMaterial({ map: t, color, roughness: rough, metalness: 0 });
+  // il nome del materiale dice a Blender che superficie e' (per il rilievo): vedi blender/setup_blender.py
+  const m = new THREE.MeshStandardMaterial({ map: t, color, roughness: rough, metalness: 0 });
+  m.name = 'RM ' + key;
+  return m;
 }
 
 /** Luce rettangolare morbida che guarda il modello. */
@@ -137,7 +141,7 @@ function mug() {
   const r = 0.041, h = 0.095, t = 0.0045;
   const prof = [[0.0005, 0], [r - 0.005, 0], [r - 0.001, 0.002], [r, 0.008], [r, h - 0.002], [r - 0.0015, h], [r - t + 0.0005, h], [r - t, h - 0.004], [r - t, 0.012], [r - t - 0.006, 0.009], [0.0005, 0.009]]
     .map(([x, y]) => new THREE.Vector2(x, y));
-  const glaze = new THREE.MeshPhysicalMaterial({ color: '#3d4b58', roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05 });
+  const glaze = new THREE.MeshPhysicalMaterial({ name: 'RM ceramica', color: '#3d4b58', roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05 });
   g.add(new THREE.Mesh(new THREE.LatheGeometry(prof, 64), glaze));
   const handle = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.0065, 16, 32, Math.PI), glaze);
   handle.rotation.z = Math.PI / 2;
@@ -149,7 +153,7 @@ function penHolder() {
   const g = new THREE.Group();
   const r = 0.036, h = 0.1;
   const prof = [[0.0005, 0], [r, 0], [r, h], [r - 0.002, h], [r - 0.002, 0.003], [0.0005, 0.003]].map(([x, y]) => new THREE.Vector2(x, y));
-  g.add(new THREE.Mesh(new THREE.LatheGeometry(prof, 48), new THREE.MeshStandardMaterial({ color: '#26282b', roughness: 0.45, metalness: 0.7 })));
+  g.add(new THREE.Mesh(new THREE.LatheGeometry(prof, 48), new THREE.MeshStandardMaterial({ name: 'RM metallo', color: '#26282b', roughness: 0.45, metalness: 0.7 })));
   // penne e una matita, appoggiate sul fondo e inclinate verso il bordo
   const items = [
     { c: '#1f4fa8', len: 0.142, r: 0.0048, ax: 0.10, az: 0.06, x: 0.008, z: -0.006 },
@@ -178,8 +182,8 @@ function penHolder() {
 function notebook() {
   const g = new THREE.Group();
   const w = 0.148, d = 0.21, t = 0.0013;
-  const cover = new THREE.MeshStandardMaterial({ color: '#2f4f5a', roughness: 0.75 });
-  const paper = new THREE.MeshStandardMaterial({ color: '#f1ece0', roughness: 0.9 });
+  const cover = new THREE.MeshStandardMaterial({ name: 'RM copertina', color: '#2f4f5a', roughness: 0.75 });
+  const paper = new THREE.MeshStandardMaterial({ name: 'RM carta', color: '#f1ece0', roughness: 0.9 });
   const bot = new THREE.Mesh(new THREE.BoxGeometry(w, t, d), cover); bot.position.y = t / 2;
   const pages = new THREE.Mesh(new THREE.BoxGeometry(w - 0.003, 0.011, d - 0.004), paper); pages.position.set(0.0015, t + 0.0055, 0);
   const top = new THREE.Mesh(new THREE.BoxGeometry(w, t, d), cover); top.position.y = t * 1.5 + 0.011;
@@ -255,7 +259,7 @@ export function buildEnv(key, o) {
     case 'bianco':
     case 'ombra': {
       const col = key === 'colorato' ? tint : key === 'ombra' ? '#ffffff' : '#f2f1ee';
-      const m = new THREE.MeshStandardMaterial({ color: col, roughness: 0.9, metalness: 0 });
+      const m = new THREE.MeshStandardMaterial({ name: 'RM fondale', color: col, roughness: 0.9, metalness: 0 });
       const s = new THREE.Mesh(sweepGeometry(40 * U, 14 * U, Math.max(3.5 * U, depth + 1.5 * U), 2.5 * U, 16 * U, 1), m);
       s.receiveShadow = true;
       group.add(s);
@@ -360,6 +364,11 @@ export function buildEnv(key, o) {
     }
   }
   if (!background) background = env;
+  // sera: le luci dell'ambiente quasi spente, cosi' le lampade fanno la scena
+  if (o.night) {
+    rig.traverse(x => { if (x.isLight) x.intensity *= NIGHT; });
+    envI *= NIGHT;
+  }
   if (o.trace) {
     const drop = [];
     rig.traverse(x => { if (x.userData.previewOnly) drop.push(x); });
