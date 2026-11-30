@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Render Maker</title>
+<meta name="description" content="Render fotorealistici dei modelli per la stampa 3D (STL, 3MF, OBJ) da pubblicare su MakerWorld: ambienti, inquadrature, colori dei filamenti. Tutto nel browser.">
+<meta name="theme-color" content="#f6f5f2">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f343b'/%3E%3Cpath d='M16 7l8 4.5v9L16 25l-8-4.5v-9z M8 11.5l8 4.5 8-4.5 M16 16v9' fill='none' stroke='%23f6f5f2' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css?v=mx31ysh6">
+<script type="importmap">
+{ "imports": {
+  "three": "./lib/three.module.js",
+  "three/addons/": "./lib/addons/",
+  "three/examples/jsm/": "./lib/addons/",
+  "three-mesh-bvh": "./lib/three-mesh-bvh.js",
+  "three-gpu-pathtracer": "./lib/three-gpu-pathtracer.js",
+  "three/webgpu": "./lib/three.webgpu.js",
+  "three/tsl": "./lib/three.tsl.js",
+  "pathtracer-webgpu": "./lib/pathtracer-webgpu.js"
+} }
+</script>
+<script src="/torna.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#2f343b"/><path d="M16 7l8 4.5v9L16 25l-8-4.5v-9z M8 11.5l8 4.5 8-4.5 M16 16v9" fill="none" stroke="#f6f5f2" stroke-width="2" stroke-linejoin="round"/></svg>
+    <span>Render Maker</span>
+  </div>
+  <button type="button" class="btn" id="btnOpen" title="Apri un modello STL, 3MF o OBJ">
+    <svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/></svg><span class="lbl">Apri modello</span>
+  </button>
+  <div class="modelinfo" id="modelInfo"></div>
+  <select id="plateSel" class="platesel" hidden title="Piatto del progetto"></select>
+  <span class="grow"></span>
+  <div class="seg" id="modeSeg" role="tablist">
+    <button type="button" data-mode="preview" class="on">Anteprima</button>
+    <button type="button" data-mode="render">Render</button>
+  </div>
+  <span class="grow"></span>
+  <button type="button" class="btn" id="btnSaveAll" title="Render di tutte le inquadrature, in un file ZIP">
+    <svg viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="12" rx="2"/><path d="M7 21h12a2 2 0 0 0 2-2V9"/></svg><span class="lbl">Tutte le inquadrature</span>
+  </button>
+  <button type="button" class="primary" id="btnSave" title="Render e salvataggio dell'immagine (PNG)">
+    <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 17v3h16v-3"/></svg><span class="lbl">Salva immagine</span>
+  </button>
+</header>
+
+<div class="main">
+  <div class="stage" id="stage">
+    <div class="frame" id="frame"></div>
+    <div class="empty" id="empty">
+      <svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9"/></svg>
+      <p><b>Trascina qui un modello</b><br>STL, 3MF (anche con i colori di Bambu Studio) oppure OBJ</p>
+      <button type="button" class="primary" id="btnOpen2">Scegli un file</button>
+      <p class="small">Il file resta sul tuo computer: non viene caricato da nessuna parte.</p>
+    </div>
+    <div class="status" id="status" hidden>
+      <span id="statusText"></span>
+      <div class="bar"><i id="statusBar"></i></div>
+      <button type="button" class="btn small" id="btnCancel" hidden>Annulla</button>
+    </div>
+    <div class="dropzone" id="dropzone" hidden>Rilascia il file per aprirlo</div>
+  </div>
+  <aside class="panel" id="panel">
+    <h3>Formato</h3>
+    <div class="chips" id="fmtChips"></div>
+    <div class="nums2" id="fmtCustom" hidden>
+      <label>Larghezza<input type="number" id="fmtW" min="256" max="8192" step="1"></label>
+      <label>Altezza<input type="number" id="fmtH" min="256" max="8192" step="1"></label>
+    </div>
+    <div class="field" id="fmtSizeRow"><span>Lato lungo</span><select id="fmtSize"></select></div>
+    <p class="note" id="fmtInfo"></p>
+
+    <h3>Inquadratura</h3>
+    <div class="views" id="views"></div>
+    <div class="row">
+      <button type="button" class="btn" id="viewUpdate" title="Salva la vista attuale al posto dell'inquadratura scelta">Aggiorna inquadratura</button>
+      <button type="button" class="btn ghost" id="viewReset" title="Torna all'inquadratura di partenza">Ripristina</button>
+    </div>
+    <p class="note" id="viewNote">Sposta la vista col mouse (rotella: zoom, tasto destro: sposta) e premi <i>Aggiorna</i> per tenerla.</p>
+
+    <h3>Ambiente</h3>
+    <div class="envs" id="envs"></div>
+    <p class="note" id="envHint"></p>
+    <div class="field" id="tintRow" hidden><span id="tintLabel">Tinta</span><input type="color" id="tint"></div>
+
+    <h3>Colori</h3>
+    <div class="slots" id="slots"></div>
+    <div class="sw" id="palette"></div>
+    <div class="row" id="slotTools">
+      <button type="button" class="btn" id="slotSplit" title="Divide il colore scelto nei suoi pezzi staccati, da colorare uno per uno">Dividi in pezzi</button>
+    </div>
+    <p class="note">Clic sul modello per scegliere una parte, poi un colore.</p>
+
+    <h3>Luce</h3>
+    <div class="field"><span>Direzione</span><input type="range" id="lightRot" min="-180" max="180" step="5"></div>
+    <div class="field"><span>Luminosità</span><input type="range" id="exposure" min="0.5" max="1.8" step="0.05"></div>
+
+    <h3>Orientamento</h3>
+    <div class="row">
+      <button type="button" class="btn" data-rot="0" title="Ruota di 90° in avanti">Ruota X</button>
+      <button type="button" class="btn" data-rot="1" title="Gira di 90° su se stesso">Ruota Y</button>
+      <button type="button" class="btn" data-rot="2" title="Ruota di 90° di lato">Ruota Z</button>
+    </div>
+    <p class="note" id="sizeInfo"></p>
+
+    <h3>Render</h3>
+    <div class="seg full" id="qualSeg">
+      <button type="button" data-q="draft">Bozza</button>
+      <button type="button" data-q="good">Buona</button>
+      <button type="button" data-q="high">Alta</button>
+    </div>
+    <p class="note" id="engineInfo"></p>
+  </aside>
+</div>
+
+<div id="toast" class="toast"></div>
+<input type="file" id="fileModel" accept=".stl,.3mf,.obj" hidden>
+<script type="module" src="js/app.js?v=mx31ysh6"></script>
+</body>
+</html>
