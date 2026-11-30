@@ -1,10 +1,13 @@
 // Render Maker: pannelli, apertura dei file, render e salvataggio delle immagini.
 import { zipSync } from 'three/addons/libs/fflate.module.js';
-import { Studio, DEFAULT_VIEWS } from './view.js?v=mx32x9w2';
-import { ENVS, ENV_THUMBS } from './envs.js?v=mx32x9w2';
-import { loadModel } from './loaders.js?v=mx32x9w2';
-import { PaintModel } from './paint.js?v=mx32x9w2';
-import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mx32x9w2';
+import { Studio, DEFAULT_VIEWS } from './view.js?v=mx33re0j';
+import * as THREE from 'three';
+import { ENVS, ENV_THUMBS, PROP_NAMES } from './envs.js?v=mx33re0j';
+import { loadModel } from './loaders.js?v=mx33re0j';
+import { ColorWheel } from './colorwheel.js?v=mx33re0j';
+import { exportBlender } from './blender.js?v=mx33re0j';
+import { PaintModel } from './paint.js?v=mx33re0j';
+import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mx33re0j';
 
 const $ = id => document.getElementById(id);
 
@@ -30,13 +33,14 @@ const S = {
   ...lsGet('rm.settings', {}),
 };
 const save = () => lsSet('rm.settings', S);
-let model = null;   // { name, bytes, kind, plates, plate, rot, pm (PaintModel) }
+let openMode = 'open'; // 'add': il prossimo file scelto si aggiunge alla scena
 let selSlot = 0;
 let mode = 'preview';
 let moved = false;  // vista spostata rispetto all'inquadratura scelta
 let busy = null;    // { cancel } durante il salvataggio di tutte le inquadrature
 
 const studio = new Studio($('frame'));
+window.renderMaker = { studio }; // per le prove automatiche e la console
 studio.onCameraChange = () => { if (!applying && !moved) { moved = true; renderViews(); } };
 let applying = false;
 
@@ -54,7 +58,7 @@ function outSize() {
 }
 const clampPx = v => Math.max(256, Math.min(8192, Math.round(+v || 0)));
 const viewDef = k => S.views[k] || DEFAULT_VIEWS[k];
-const baseName = () => (model ? model.name.replace(/\.[^.]+$/, '') : 'render').replace(/[^\w\-]+/g, '_');
+const baseName = () => (studio.items.length ? studio.items[0].name : 'render').replace(/[^\w\-]+/g, '_');
 
 // ---------- formato ----------
 function renderFormats() {
@@ -79,7 +83,7 @@ function applyFormat() {
   $('fmtInfo').textContent = `${o.w} × ${o.h} pixel`;
   studio.setSize(o.w, o.h);
   // la stessa inquadratura col nuovo formato (il modello resta dentro l'immagine)
-  if (model && !moved) goView(S.view);
+  if (studio.items.length && !moved) goView(S.view);
 }
 $('fmtSize').innerHTML = SIZES.map(s => `<option value="${s}">${s} px</option>`).join('');
 $('fmtSize').value = S.size;
@@ -100,14 +104,14 @@ function renderViews() {
     b.onclick = () => { S.view = k; save(); goView(k); };
     box.appendChild(b);
   }
-  $('viewUpdate').disabled = !moved || !model;
+  $('viewUpdate').disabled = !moved || !studio.items.length;
   $('viewReset').disabled = !S.views[S.view] && !moved;
   $('viewNote').innerHTML = moved
     ? `Vista spostata: <b>Aggiorna inquadratura</b> la tiene come «${DEFAULT_VIEWS[S.view].name}».`
     : 'Sposta la vista col mouse (rotella: zoom, tasto destro: sposta) e premi <i>Aggiorna</i> per tenerla.';
 }
 function goView(k) {
-  if (!model) return;
+  if (!studio.items.length) return;
   applying = true;
   studio.applyView(viewDef(k));
   // l'evento "change" dei controlli arriva subito: si ignora
@@ -135,7 +139,7 @@ function renderEnvs() {
     const [bg, fl] = ENV_THUMBS[k];
     const back = bg || tint, floor = fl || tint;
     b.innerHTML = `<span class="th" style="background:linear-gradient(${floor},${floor}) bottom/100% 34% no-repeat, ${back}"></span><span>${e.name}</span>`;
-    b.onclick = () => { S.env = k; save(); renderEnvs(); applyEnv(); };
+    b.onclick = () => { S.env = k; save(); renderEnvs(); applyEnv(); renderItems(); };
     box.appendChild(b);
   }
   const e = ENVS[S.env];
@@ -161,23 +165,20 @@ $('exposure').oninput = e => { S.exposure = +e.target.value; save(); studio.setE
 studio.setExposure(S.exposure);
 
 // ---------- colori: lista dei colori, pennello e secchiello ----------
-const pm = () => model && model.pm;
+const pm = () => { const it = studio.selItem(); return it ? it.pm : null; };
 function renderSlots() {
   const box = $('slots');
   box.innerHTML = '';
-  $('slotTools').hidden = $('paintTools').hidden = !model;
-  if (!model) { box.innerHTML = '<p class="note">Nessun modello aperto.</p>'; return; }
+  $('slotTools').hidden = $('paintTools').hidden = $('wheel').hidden = !pm();
+  if (!pm()) { box.innerHTML = '<p class="note">' + (studio.items.length ? 'Scegli un oggetto per vederne i colori.' : 'Nessun modello aperto.') + '</p>'; return; }
   const counts = pm().counts();
   if (selSlot >= pm().slots.length) selSlot = 0;
   pm().slots.forEach((s, i) => {
     const row = document.createElement('div');
     row.className = 'slot' + (i === selSlot ? ' on' : '');
-    row.innerHTML = `<span class="chip" style="background:${s.color}"><input type="color" value="${s.color}" title="Scegli il colore"></span><span class="nm"></span><span class="ct">${counts[i].toLocaleString('it-IT')} △</span>` +
+    row.innerHTML = `<span class="chip" style="background:${s.color}"></span><span class="nm"></span><span class="ct">${counts[i].toLocaleString('it-IT')} △</span>` +
       (pm().slots.length > 1 ? `<button type="button" class="del" title="Togli questo colore (i suoi triangoli passano al primo colore della lista)">×</button>` : '');
     row.querySelector('.nm').textContent = s.name;
-    const inp = row.querySelector('input');
-    inp.oninput = e => { studio.setColor(i, e.target.value); row.querySelector('.chip').style.background = e.target.value; };
-    inp.onchange = () => persistModel();
     const del = row.querySelector('.del');
     if (del) del.onclick = e => {
       e.stopPropagation();
@@ -185,10 +186,11 @@ function renderSlots() {
       if (selSlot >= i && selSlot > 0) selSlot--;
       afterPaint();
     };
-    row.onclick = e => { if (e.target !== inp) { selectSlot(i); studio.flash(i); } };
+    row.onclick = () => { selectSlot(i); studio.flash(i); };
     box.appendChild(row);
   });
   $('slotAdd').disabled = !pm().canAddSlot();
+  wheel.set(pm().slots[selSlot].color);
   updateUndo();
 }
 function selectSlot(i) {
@@ -196,30 +198,42 @@ function selectSlot(i) {
   [...$('slots').children].forEach((r, k) => r.classList.toggle('on', k === i));
   const r = $('slots').children[i];
   if (r) r.scrollIntoView({ block: 'nearest' });
+  if (pm()) wheel.set(pm().slots[i].color);
 }
 function setSlotColor(i, c) {
   studio.setColor(i, c);
-  renderSlots(); persistModel();
+  renderSlots(); persistScene();
 }
+// ruota dei colori: cambia il colore scelto nella lista (dal vivo mentre si trascina)
+const wheel = new ColorWheel($('wheel'), {
+  onInput: c => {
+    if (!pm()) return;
+    studio.setColor(selSlot, c);
+    const chip = $('slots').children[selSlot] && $('slots').children[selSlot].querySelector('.chip');
+    if (chip) chip.style.background = c;
+  },
+  onChange: () => persistScene(),
+  onError: msg => toast(msg),
+});
 /** Dopo ogni modifica dei triangoli: anteprima, render, lista, memoria locale. */
 function afterPaint() {
   studio.colorsChanged();
   renderSlots();
-  persistModel();
+  persistScene();
 }
 $('palette').innerHTML = PALETTE.map(([c, n]) => `<button type="button" style="background:${c}" title="${n}" data-c="${c}"></button>`).join('');
-$('palette').onclick = e => { const c = e.target.dataset.c; if (c && model) setSlotColor(selSlot, c); };
+$('palette').onclick = e => { const c = e.target.dataset.c; if (c && pm()) setSlotColor(selSlot, c); };
 $('slotAdd').onclick = () => {
-  if (!model) return;
+  if (!pm()) return;
   const i = pm().addSlot(PALETTE[(pm().slots.length + 3) % PALETTE.length][0]);
   if (i < 0) return;
   selSlot = i;
-  renderSlots(); persistModel();
+  renderSlots(); persistScene();
   if (S.tool === 'orbit') setTool('brush');
   toast('Colore aggiunto: dipingilo col pennello o col secchiello');
 };
 $('slotSplit').onclick = () => {
-  if (!model) return;
+  if (!pm()) return;
   const n = pm().splitSlot(selSlot);
   if (n < 2) { toast('Questo colore è un pezzo unico: non si può dividere'); return; }
   afterPaint();
@@ -268,28 +282,71 @@ studio.onBucket = t => {
 
 // annulla / ripeti
 function updateUndo() {
-  $('btnUndo').disabled = !model || !pm().undoStack.length;
-  $('btnRedo').disabled = !model || !pm().redoStack.length;
+  $('btnUndo').disabled = !pm() || !pm().undoStack.length;
+  $('btnRedo').disabled = !pm() || !pm().redoStack.length;
 }
-function undo() { if (model && pm().undo()) afterPaint(); }
-function redo() { if (model && pm().redo()) afterPaint(); }
+function undo() { if (pm() && pm().undo()) afterPaint(); }
+function redo() { if (pm() && pm().redo()) afterPaint(); }
 $('btnUndo').onclick = undo;
 $('btnRedo').onclick = redo;
 
-// ---------- orientamento ----------
-document.querySelectorAll('[data-rot]').forEach(b => b.onclick = () => {
-  if (!model) return;
-  const a = +b.dataset.rot;
-  model.rot[a] = (model.rot[a] + 1) % 4;
-  studio.setRotation(model.rot);
-  goView(S.view);
-  showSize(); persistModel();
-});
-function showSize() {
-  if (!model) { $('sizeInfo').textContent = ''; return; }
-  const [x, y, z] = studio.modelSizeMm();
-  $('sizeInfo').textContent = `Ingombro: ${x.toFixed(1)} × ${y.toFixed(1)} × ${z.toFixed(1)} mm (L × P × H)`;
+// ---------- oggetti: elenco, aggiungi, duplica, elimina, ruota ----------
+const hasItems = () => studio.items.length > 0;
+function renderItems() {
+  const box = $('items');
+  box.innerHTML = '';
+  const sel = studio.selected;
+  studio.items.forEach(it => {
+    const row = document.createElement('div');
+    row.className = 'slot item' + (sel === it ? ' on' : '');
+    const [x, y, z] = studio.sizeMm(it);
+    row.innerHTML = `<span class="ico">◆</span><span class="nm"></span><span class="ct">${Math.round(x)}×${Math.round(y)}×${Math.round(z)} mm</span>`;
+    row.querySelector('.nm').textContent = it.name;
+    row.onclick = () => studio.select(it);
+    box.appendChild(row);
+  });
+  if (S.env === 'scrivania') {
+    for (const [k, n] of Object.entries(PROP_NAMES)) {
+      const row = document.createElement('div');
+      row.className = 'slot item prop' + (sel && sel.prop === k ? ' on' : '');
+      row.innerHTML = `<span class="ico">▫</span><span class="nm">${n}</span><span class="ct">scrivania</span>`;
+      row.onclick = () => studio.select({ prop: k });
+      box.appendChild(row);
+    }
+  }
+  if (!box.children.length) box.innerHTML = '<p class="note">Nessun oggetto: apri o trascina un modello.</p>';
+  const it = studio.selItem();
+  for (const id of ['itemDup', 'itemDel', 'itemFrame']) $(id).disabled = !it;
+  document.querySelectorAll('[data-rot]').forEach(b => { b.disabled = !it; });
+  $('propsReset').hidden = S.env !== 'scrivania';
+  $('itemNote').textContent = sel && sel.prop
+    ? 'Trascinalo per spostarlo; l’anello lo gira su se stesso.'
+    : it ? 'Trascina l’oggetto per spostarlo, gli anelli lo ruotano (dopo ricade appoggiato). Fuori dagli oggetti: giri la vista.'
+      : 'Clic su un oggetto per sceglierlo, trascinalo per spostarlo. Fuori dagli oggetti: giri la vista.';
 }
+studio.onSelect = () => { selSlot = 0; renderItems(); renderSlots(); renderModelInfo(); };
+studio.onItemsChanged = () => { renderItems(); persistScene(); };
+document.querySelectorAll('[data-rot]').forEach(b => b.onclick = () => studio.rotate90(+b.dataset.rot));
+$('itemAdd').onclick = () => { openMode = 'add'; $('fileModel').click(); };
+$('itemDup').onclick = () => {
+  const it = studio.selItem();
+  if (!it) return;
+  const pm = new PaintModel(it.pm.pos, it.pm.tri.slice(), it.pm.slots.map(s => ({ ...s })));
+  const copy = studio.addItem({ name: it.name, pm, meta: { ...it.meta }, q: it.mesh.quaternion.toArray() });
+  studio.select(copy);
+  if (!moved) goView(S.view);
+  persistScene();
+};
+$('itemDel').onclick = () => {
+  const it = studio.selItem();
+  if (!it) return;
+  studio.removeItem(it);
+  if (!hasItems()) { $('empty').hidden = false; if (mode === 'render') setMode('preview'); }
+  else if (!moved) goView(S.view);
+  renderItems(); renderSlots(); renderModelInfo(); persistScene();
+};
+$('itemFrame').onclick = () => { const it = studio.selItem(); if (it) { applying = true; studio.applyView(viewDef(S.view), it); requestAnimationFrame(() => { applying = false; }); moved = true; renderViews(); } };
+$('propsReset').onclick = () => { studio.resetProps(); renderItems(); toast('Tazza, portapenne e quaderno rimessi attorno agli oggetti'); };
 
 // ---------- qualita' ----------
 function renderQuality() {
@@ -305,7 +362,7 @@ document.querySelectorAll('#qualSeg button').forEach(b => b.onclick = () => {
 document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
 async function setMode(m) {
   if (m === mode) return;
-  if (m === 'render' && !model) { toast('Apri prima un modello'); return; }
+  if (m === 'render' && !studio.items.length) { toast('Apri prima un modello'); return; }
   mode = m;
   document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   if (m === 'render') {
@@ -390,7 +447,7 @@ function fileTag() {
   return `${baseName()}-${v}-${S.env}-${o.w}x${o.h}`;
 }
 $('btnSave').onclick = async () => {
-  if (!model) { toast('Apri prima un modello'); return; }
+  if (!studio.items.length) { toast('Apri prima un modello'); return; }
   if (busy) return;
   busy = { cancel: false };
   lockUi(true);
@@ -404,7 +461,7 @@ $('btnSave').onclick = async () => {
   finally { busy = null; lockUi(false); $('btnCancel').hidden = true; }
 };
 $('btnSaveAll').onclick = async () => {
-  if (!model) { toast('Apri prima un modello'); return; }
+  if (!studio.items.length) { toast('Apri prima un modello'); return; }
   if (busy) return;
   busy = { cancel: false };
   lockUi(true);
@@ -436,6 +493,22 @@ $('btnSaveAll').onclick = async () => {
     busy = null; lockUi(false); $('btnCancel').hidden = true;
   }
 };
+// esportazione per Blender (Cycles): campioni piu' alti di quelli del sito, Blender e' piu' veloce
+const BLENDER_SAMPLES = { draft: 128, good: 256, high: 1024 };
+$('btnBlender').onclick = async () => {
+  if (!studio.items.length) { toast('Apri prima un modello'); return; }
+  if (busy) return;
+  busy = { cancel: false };
+  lockUi(true);
+  showStatus('Preparo il pacchetto per Blender…', null);
+  try {
+    const o = outSize();
+    const zip = await exportBlender(studio, { name: baseName(), samples: BLENDER_SAMPLES[S.quality], exposure: studio.envObj.exposure * studio.userExposure, width: o.w, height: o.h });
+    download(zip, `${baseName()}-blender.zip`, 'application/zip');
+    toast('Pacchetto per Blender scaricato: estrai lo ZIP e apri "Crea scena Blender.bat"', 5000);
+  } catch (e) { console.error(e); toast('Errore: ' + (e.message || e), 5000); }
+  finally { busy = null; lockUi(false); if (mode !== 'render') hideStatus(); }
+};
 $('btnCancel').onclick = () => {
   if (!busy) return;
   busy.cancel = true;
@@ -451,7 +524,7 @@ function lockUi(on) {
 }
 
 // ---------- apertura dei file ----------
-$('btnOpen').onclick = $('btnOpen2').onclick = () => $('fileModel').click();
+$('btnOpen').onclick = $('btnOpen2').onclick = () => { openMode = 'open'; $('fileModel').click(); };
 $('fileModel').onchange = async e => {
   const f = e.target.files[0];
   e.target.value = '';
@@ -463,27 +536,36 @@ window.addEventListener('dragleave', () => { dragN = Math.max(0, dragN - 1); if 
 window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('drop', async e => {
   e.preventDefault(); dragN = 0; $('dropzone').hidden = true;
-  const f = e.dataTransfer.files[0];
-  if (f) openFile(f.name, await f.arrayBuffer());
+  // trascinati: si aggiungono alla scena (tutti i file rilasciati)
+  for (const f of e.dataTransfer.files) await openFile(f.name, await f.arrayBuffer(), { add: studio.items.length > 0 });
 });
 
-async function openFile(name, bytes, plate = null, restore = null) {
+/**
+ * Apre un file. opts.add: si aggiunge alla scena (se no la sostituisce); opts.replace: oggetto da sostituire
+ * nella stessa posizione (cambio di piatto); opts.plate: piatto del 3MF.
+ */
+async function openFile(name, bytes, opts = {}) {
   if (busy) return;
+  const add = opts.add || openMode === 'add';
+  openMode = 'open';
   showStatus('Lettura di ' + name + '…', null);
   await new Promise(r => setTimeout(r, 30));
   try {
-    const r = restore || await loadModel(name, bytes.slice(0), { plate });
-    // dal browser: triangoli e colori salvati; dal file (o salvataggi vecchi): un elenco per colore
-    const paint = r.tri ? new PaintModel(r.pos, r.tri, r.slots) : PaintModel.fromSlots(r.slots);
-    model = { name, bytes, kind: r.kind, plates: r.plates || [], plate: r.plate, rot: restore ? restore.rot : [0, 0, 0], pm: paint };
-    selSlot = 0;
-    studio.setModel(model.pm, model.rot);
+    const r = await loadModel(name, bytes.slice(0), { plate: opts.plate });
+    const pm = PaintModel.fromSlots(r.slots);
+    // i file dei progetti con piu' piatti si tengono, per cambiare piatto
+    const meta = { kind: r.kind, plates: r.plates || [], plate: r.plate, bytes: r.plates && r.plates.length > 1 ? bytes : null, file: name };
+    let pose = null;
+    if (opts.replace) { pose = studio.itemPose(opts.replace); studio.removeItem(opts.replace); }
+    else if (!add) { studio.clearItems(); studio.setProps(null); }
+    const it = studio.addItem({ name: name.replace(/\.[^.]+$/, ''), pm, meta, q: pose && pose.q, p: pose && pose.p });
+    studio.select(it);
     $('empty').hidden = true;
-    renderModelInfo(); renderSlots(); showSize();
     moved = false;
     goView(S.view);
     if (mode !== 'render') hideStatus();
-    if (!restore) persistModel();
+    renderItems(); renderSlots(); renderModelInfo();
+    persistScene();
   } catch (e) {
     console.error(e);
     hideStatus();
@@ -491,26 +573,50 @@ async function openFile(name, bytes, plate = null, restore = null) {
   }
 }
 function renderModelInfo() {
-  $('modelInfo').innerHTML = model ? `<b></b>` : '';
-  if (model) $('modelInfo').querySelector('b').textContent = model.name;
+  const it = studio.selItem();
+  const n = studio.items.length;
+  $('modelInfo').innerHTML = n ? `<b></b>${n > 1 ? ` <span>· ${n} oggetti</span>` : ''}` : '';
+  if (n) $('modelInfo').querySelector('b').textContent = it ? it.name : studio.items[0].name;
   const sel = $('plateSel');
-  sel.hidden = !model || model.plates.length < 2;
+  sel.hidden = !it || !it.meta.plates || it.meta.plates.length < 2 || !it.meta.bytes;
   if (!sel.hidden) {
-    sel.innerHTML = model.plates.map(p => `<option value="${p.id}">${p.name.replace(/</g, '&lt;')}</option>`).join('');
-    sel.value = model.plate;
+    sel.innerHTML = it.meta.plates.map(p => `<option value="${p.id}">${p.name.replace(/</g, '&lt;')}</option>`).join('');
+    sel.value = it.meta.plate;
   }
 }
-$('plateSel').onchange = e => { if (model) openFile(model.name, model.bytes, e.target.value); };
+$('plateSel').onchange = e => { const it = studio.selItem(); if (it) openFile(it.meta.file, it.meta.bytes, { plate: e.target.value, replace: it }); };
 
-// l'ultimo modello aperto resta nel browser (con colori, pezzi divisi e orientamento)
+// la scena resta nel browser: oggetti con colori, posizioni e rotazioni, oggetti da ufficio
 let persistT;
-function persistModel() {
+function persistScene() {
   clearTimeout(persistT);
   persistT = setTimeout(() => {
-    if (!model) return;
-    const p = model.pm;
-    idbSet('model', { name: model.name, bytes: model.bytes, kind: model.kind, plates: model.plates, plate: model.plate, rot: model.rot, pos: p.pos, tri: p.tri, slots: p.slots.map(s => ({ name: s.name, color: s.color })) });
+    idbSet('scene', {
+      items: studio.items.map(it => ({ name: it.name, meta: it.meta, pos: it.pm.pos, tri: it.pm.tri, slots: it.pm.slots.map(s => ({ name: s.name, color: s.color })), ...studio.itemPose(it) })),
+      props: studio.props,
+    });
   }, 400);
+}
+async function restoreScene() {
+  let sc = await idbGet('scene');
+  if (!sc) {
+    // salvataggio della versione con un oggetto solo
+    const m = await idbGet('model');
+    if (m && m.slots && m.slots.length) {
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...(m.rot || [0, 0, 0]).map(a => a * Math.PI / 2), 'XYZ')).toArray();
+      const pm = m.tri ? new PaintModel(m.pos, m.tri, m.slots) : PaintModel.fromSlots(m.slots);
+      sc = { items: [{ name: m.name.replace(/\.[^.]+$/, ''), meta: { kind: m.kind, plates: m.plates || [], plate: m.plate, bytes: m.bytes, file: m.name }, pos: pm.pos, tri: pm.tri, slots: pm.slots, q, p: [0, 0] }], props: null };
+    }
+  }
+  if (!sc || !sc.items || !sc.items.length) return;
+  studio.setProps(sc.props);
+  for (const s of sc.items) studio.addItem({ name: s.name, pm: new PaintModel(s.pos, s.tri, s.slots), meta: s.meta || {}, q: s.q, p: s.p }, false);
+  studio.sceneChanged();
+  studio.select(studio.items[0]);
+  $('empty').hidden = true;
+  moved = false;
+  goView(S.view);
+  renderItems(); renderSlots(); renderModelInfo();
 }
 
 // ---------- avvio ----------
@@ -519,6 +625,7 @@ studio.setSize(outSize().w, outSize().h);
 renderViews();
 renderEnvs();
 applyEnv();
+renderItems();
 renderSlots();
 renderQuality();
 setBrush(S.brush);
@@ -526,8 +633,7 @@ $('bucketAngle').value = S.angle; $('angleVal').textContent = S.angle + '°';
 $('bucketSame').checked = S.sameColor;
 setTool('orbit');
 (async () => {
-  const m = await idbGet('model');
-  if (m && m.slots && m.slots.length) openFile(m.name, m.bytes, m.plate, m);
+  await restoreScene();
 })();
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;

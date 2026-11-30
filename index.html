@@ -7,7 +7,7 @@
 <meta name="description" content="Render fotorealistici dei modelli per la stampa 3D (STL, 3MF, OBJ) da pubblicare su MakerWorld: ambienti, inquadrature, colori dei filamenti. Tutto nel browser.">
 <meta name="theme-color" content="#f6f5f2">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f343b'/%3E%3Cpath d='M16 7l8 4.5v9L16 25l-8-4.5v-9z M8 11.5l8 4.5 8-4.5 M16 16v9' fill='none' stroke='%23f6f5f2' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=mx32x9w2">
+<link rel="stylesheet" href="style.css?v=mx33re0j">
 <script type="importmap">
 { "imports": {
   "three": "./lib/three.module.js",
@@ -86,6 +86,22 @@
     <p class="note" id="envHint"></p>
     <div class="field" id="tintRow" hidden><span id="tintLabel">Tinta</span><input type="color" id="tint"></div>
 
+    <h3>Oggetti</h3>
+    <div class="slots" id="items"></div>
+    <div class="row">
+      <button type="button" class="btn" id="itemAdd" title="Aggiunge un altro modello alla scena (STL, 3MF, OBJ)">+ Modello</button>
+      <button type="button" class="btn" id="itemDup" title="Duplica l'oggetto scelto, coi suoi colori">Duplica</button>
+      <button type="button" class="btn" id="itemDel" title="Toglie l'oggetto scelto dalla scena">Elimina</button>
+    </div>
+    <div class="row">
+      <button type="button" class="btn" data-rot="0" title="Ruota di 90° attorno all'asse X">X 90°</button>
+      <button type="button" class="btn" data-rot="1" title="Gira di 90° su se stesso">Y 90°</button>
+      <button type="button" class="btn" data-rot="2" title="Ruota di 90° attorno all'asse Z">Z 90°</button>
+      <button type="button" class="btn" id="itemFrame" title="Inquadra solo l'oggetto scelto">Inquadra</button>
+    </div>
+    <button type="button" class="btn ghost small" id="propsReset" hidden title="Rimette tazza, portapenne e quaderno attorno agli oggetti">Rimetti a posto gli oggetti della scrivania</button>
+    <p class="note" id="itemNote"></p>
+
     <h3 class="h3row">Colori
       <span class="undo">
         <button type="button" class="btn ghost icon" id="btnUndo" title="Annulla (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
@@ -106,6 +122,7 @@
     </div>
     <p class="note" id="toolNote"></p>
     <div class="slots" id="slots"></div>
+    <div id="wheel"></div>
     <div class="sw" id="palette"></div>
     <div class="row" id="slotTools">
       <button type="button" class="btn" id="slotAdd" title="Nuovo colore da dipingere">+ Colore</button>
@@ -116,14 +133,6 @@
     <div class="field"><span>Direzione</span><input type="range" id="lightRot" min="-180" max="180" step="5"></div>
     <div class="field"><span>Luminosità</span><input type="range" id="exposure" min="0.5" max="1.8" step="0.05"></div>
 
-    <h3>Orientamento</h3>
-    <div class="row">
-      <button type="button" class="btn" data-rot="0" title="Ruota di 90° in avanti">Ruota X</button>
-      <button type="button" class="btn" data-rot="1" title="Gira di 90° su se stesso">Ruota Y</button>
-      <button type="button" class="btn" data-rot="2" title="Ruota di 90° di lato">Ruota Z</button>
-    </div>
-    <p class="note" id="sizeInfo"></p>
-
     <h3>Render</h3>
     <div class="seg full" id="qualSeg">
       <button type="button" data-q="draft">Bozza</button>
@@ -131,11 +140,15 @@
       <button type="button" data-q="high">Alta</button>
     </div>
     <p class="note" id="engineInfo"></p>
+    <button type="button" class="btn wide" id="btnBlender" title="Scarica la scena per Blender: oggetti, ambiente, luci, camera e impostazioni di Cycles già pronte">
+      <svg viewBox="0 0 24 24"><circle cx="14" cy="13" r="6"/><circle cx="14" cy="13" r="2"/><path d="M3 9h7M6 5.5l5 4"/></svg>Esporta per Blender
+    </button>
+    <p class="note">ZIP con la scena e uno script: un doppio clic crea il file .blend pronto per il render con Cycles.</p>
   </aside>
 </div>
 
 <div id="toast" class="toast"></div>
 <input type="file" id="fileModel" accept=".stl,.3mf,.obj" hidden>
-<script type="module" src="js/app.js?v=mx32x9w2"></script>
+<script type="module" src="js/app.js?v=mx33re0j"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 // Colori del modello come in Bambu Studio: ogni triangolo ha il suo colore (slot = filamento).
 // Pennello (sfera attorno al punto toccato), secchiello (riempie fino agli spigoli piu' netti dell'angolo scelto),
 // divisione di un colore nei suoi pezzi staccati, annulla/ripeti.
-import { weld, DEFAULT_COLOR } from './loaders.js?v=mx32x9w2';
+import { weld, DEFAULT_COLOR } from './loaders.js?v=mx33re0j';
 
 const MAX_SLOTS = 64;
 const MAX_UNDO = 20;

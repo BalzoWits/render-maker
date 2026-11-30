@@ -100,6 +100,22 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .slot .del { border: 0; background: transparent; color: var(--muted); font-size: 17px; line-height: 1; padding: 2px 6px; border-radius: 6px; cursor: pointer; }
 .slot .del:hover { background: #ebe8e2; color: #c92a2a; }
 .frame.painting { cursor: crosshair; }
+.slot.item .ico { width: 18px; text-align: center; color: var(--accent); }
+.slot.item.prop .ico { color: var(--muted); }
+.slot.item.prop .nm { color: var(--muted); }
+.modelinfo span { font-weight: 400; }
+/* ruota dei colori (come in Pianta) */
+.wheel { display: flex; gap: 12px; align-items: center; margin: 8px 0 4px; }
+.wheel canvas { width: 130px; height: 130px; touch-action: none; cursor: crosshair; flex: none; }
+.wheelside { display: flex; flex-direction: column; gap: 12px; flex: 1; min-width: 0; }
+.wheelside .lum { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
+.wheelside input[type=range] { -webkit-appearance: none; appearance: none; height: 12px; border-radius: 6px; width: 100%; }
+.wheelside input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 2px solid #333; }
+.hexrow { display: flex; gap: 6px; align-items: center; }
+.hexrow .chip { width: 30px; height: 30px; border-radius: 6px; border: 1px solid var(--line); flex: none; }
+.hexrow .hex { width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; font-family: ui-monospace, monospace; font-size: 13.5px; }
+.btn.wide { width: 100%; margin-top: 10px; }
+#propsReset { margin: 2px 0 0 -6px; color: var(--accent); }
 .sw { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 2px; }
 .sw button { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); cursor: pointer; padding: 0; }
 .sw button:hover { transform: scale(1.12); }

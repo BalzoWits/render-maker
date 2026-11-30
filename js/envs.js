@@ -5,7 +5,7 @@
 // Unita': metri. Il modello e' centrato in X/Z e appoggiato su Y = 0. U = misura di riferimento del modello.
 import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { texture } from './textures.js?v=mx32x9w2';
+import { texture } from './textures.js?v=mx33re0j';
 
 let rectReady = false;
 
@@ -189,16 +189,33 @@ function notebook() {
   return shadowAll(g);
 }
 /**
- * Tazza a sinistra dietro, portapenne a destra dietro, quaderno a sinistra davanti: sempre oltre l'ingombro
- * del modello (rxz) piu' un margine, cosi' non lo toccano mai e dalle inquadrature di 3/4 da destra non lo coprono.
+ * Posizioni di partenza degli oggetti da ufficio attorno all'ingombro dei modelli (box): tazza a sinistra dietro,
+ * portapenne a destra dietro, quaderno a sinistra davanti; dalle inquadrature di 3/4 da destra non li coprono.
+ * Restituisce { chiave: { x, z, q: [x, y, z, w] } }.
  */
-function deskProps(rxz) {
+export function defaultProps(box) {
+  const gap = 0.04;
+  const q = a => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a).toArray();
+  return {
+    mug: { x: box.min.x - gap - 0.05, z: box.min.z - gap - 0.06, q: q(0.5) },
+    pens: { x: box.max.x + gap + 0.05, z: box.min.z - gap - 0.1, q: q(0) },
+    notebook: { x: box.min.x - gap - 0.1, z: box.max.z - 0.03, q: q(0.32) },
+  };
+}
+export const PROP_NAMES = { mug: 'Tazza', pens: 'Portapenne', notebook: 'Quaderno' };
+/** Oggetti da ufficio nelle posizioni date; ognuno e' un gruppo con userData.prop = chiave (si sposta come i modelli). */
+function deskProps(pos) {
   const g = new THREE.Group();
-  const gap = Math.max(0.04, 0.3 * rxz);
-  const m = mug(); m.position.set(-(rxz + gap + 0.05), 0, -(rxz + gap + 0.09)); m.rotation.y = 0.5;
-  const p = penHolder(); p.position.set(rxz + gap + 0.05, 0, -(rxz + gap + 0.14));
-  const n = notebook(); n.position.set(-(rxz + gap + 0.1), 0, 0.2 * rxz + 0.02); n.rotation.y = 0.32;
-  g.add(m, p, n);
+  const make = { mug, pens: penHolder, notebook };
+  for (const [k, fn] of Object.entries(make)) {
+    const p = pos[k];
+    if (!p) continue;
+    const o = fn();
+    o.position.set(p.x, 0, p.z);
+    o.quaternion.fromArray(p.q);
+    o.userData.prop = k;
+    g.add(o);
+  }
   return g;
 }
 
@@ -225,10 +242,12 @@ export function buildEnv(key, o) {
   const rig = new THREE.Group();
   rig.rotation.y = deg(o.light || 0);
   group.add(rig);
-  const h = o.box ? o.box.max.y : U;
-  // ingombro attorno all'asse verticale: l'ambiente ruota con la camera, quindi vale in ogni direzione
+  const box = o.box || new THREE.Box3(new THREE.Vector3(-U, 0, -U), new THREE.Vector3(U, 2 * U, U));
+  const h = box.max.y;
+  // ingombro attorno all'asse verticale: i fondali ruotano con la camera, quindi vale in ogni direzione
   const depth = o.rxz || U;
-  const target = new THREE.Vector3(0, h * 0.45, 0);
+  const c = box.getCenter(new THREE.Vector3());
+  const target = new THREE.Vector3(def.fixed ? c.x : 0, h * 0.45, def.fixed ? c.z : 0);
   let env, envI = 0.35, exposure = 1, background = null;
 
   switch (key) {
@@ -260,16 +279,19 @@ export function buildEnv(key, o) {
     case 'muro':
     case 'scrivania': {
       const desk = key === 'scrivania';
-      const wallZ = desk ? -Math.max(8 * U, depth + 5 * U) : -Math.max(2.2 * U, depth + 0.8 * U);
+      // ambiente fermo: muro dietro a tutti gli oggetti (e agli oggetti da ufficio), pareti oltre i lati
+      let backZ = box.min.z, maxX = Math.max(Math.abs(box.min.x), Math.abs(box.max.x));
+      if (desk && o.props) for (const p of Object.values(o.props)) { backZ = Math.min(backZ, p.z - 0.06); maxX = Math.max(maxX, Math.abs(p.x) + 0.12); }
+      const wallZ = desk ? Math.min(-8 * U, backZ - 5 * U) : Math.min(-2.2 * U, backZ - 0.8 * U);
       const top = desk ? texMat('wood', 0.5, '#ffffff', 0.5) : texMat('plaster', 0.6, '#e9e6e1', 0.7);
-      const d = 30 * U;
+      const d = Math.max(30 * U, box.max.z - wallZ + 12 * U);
       // stanza chiusa: piano da parete a parete, muro di fondo e due pareti laterali (la camera gira fino a 70°)
-      const side = 30 * U;
+      const side = Math.max(30 * U, maxX + 10 * U);
       const s = slab(2 * side, d, Math.max(0.02, 0.6 * U), desk ? 0.3 : 0.5, top);
       s.position.z = wallZ + d / 2;
       s.receiveShadow = true;
       group.add(s);
-      if (desk) group.add(deskProps(depth));
+      if (desk) group.add(deskProps(o.props || defaultProps(box)));
       const wallMat = texMat('plaster', 1, desk ? '#d9d4cc' : tint, 0.95);
       const w = wall(2 * side, 30 * U, 1, wallMat);
       w.position.set(0, 15 * U - 1.5 * U, wallZ);
@@ -301,10 +323,11 @@ export function buildEnv(key, o) {
       break;
     }
     case 'mensola': {
-      const wallZ = -(depth + 0.35 * U);
-      const front = depth + 0.8 * U;
+      // mensola su misura: dietro agli oggetti, profonda e larga quanto serve
+      const wallZ = box.min.z - 0.35 * U;
+      const front = box.max.z + 0.8 * U;
       const th = Math.max(0.012, 0.28 * U);
-      const s = slab(26 * U, front - wallZ, th, 0.5, texMat('woodLight', 0.5, '#ffffff', 0.6));
+      const s = slab(Math.max(26 * U, 2 * Math.max(Math.abs(box.min.x), Math.abs(box.max.x)) + 4 * U), front - wallZ, th, 0.5, texMat('woodLight', 0.5, '#ffffff', 0.6));
       s.position.z = (front + wallZ) / 2;
       s.receiveShadow = s.castShadow = true;
       group.add(s);
