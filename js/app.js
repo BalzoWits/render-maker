@@ -1,13 +1,13 @@
 // Render Maker: pannelli, apertura dei file, render e salvataggio delle immagini.
 import { zipSync } from 'three/addons/libs/fflate.module.js';
-import { Studio, DEFAULT_VIEWS } from './view.js?v=mx382q0m';
+import { Studio, DEFAULT_VIEWS } from './view.js?v=mx3e43dq';
 import * as THREE from 'three';
-import { ENVS, ENV_THUMBS, PROP_NAMES, WALL_ENVS } from './envs.js?v=mx382q0m';
-import { loadModel } from './loaders.js?v=mx382q0m';
-import { ColorWheel } from './colorwheel.js?v=mx382q0m';
-import { exportBlender } from './blender.js?v=mx382q0m';
-import { PaintModel } from './paint.js?v=mx382q0m';
-import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mx382q0m';
+import { ENVS, ENV_THUMBS, PROP_NAMES, WALL_ENVS } from './envs.js?v=mx3e43dq';
+import { loadModel } from './loaders.js?v=mx3e43dq';
+import { ColorWheel } from './colorwheel.js?v=mx3e43dq';
+import { exportBlender } from './blender.js?v=mx3e43dq';
+import { PaintModel } from './paint.js?v=mx3e43dq';
+import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mx3e43dq';
 
 const $ = id => document.getElementById(id);
 
@@ -169,7 +169,7 @@ const pm = () => { const it = studio.selItem(); return it ? it.pm : null; };
 function renderSlots() {
   const box = $('slots');
   box.innerHTML = '';
-  $('slotTools').hidden = $('paintTools').hidden = $('wheel').hidden = !pm();
+  $('slotTools').hidden = $('paintTools').hidden = $('wheel').hidden = $('matBox').hidden = !pm();
   if (!pm()) { box.innerHTML = '<p class="note">' + (studio.items.length ? 'Scegli un oggetto per vederne i colori.' : 'Nessun modello aperto.') + '</p>'; return; }
   const counts = pm().counts();
   if (selSlot >= pm().slots.length) selSlot = 0;
@@ -179,6 +179,7 @@ function renderSlots() {
     row.innerHTML = `<span class="chip" style="background:${s.color}"></span><span class="nm"></span><span class="ct">${counts[i].toLocaleString('it-IT')} △</span>` +
       (pm().slots.length > 1 ? `<button type="button" class="del" title="Togli questo colore (i suoi triangoli passano al primo colore della lista)">×</button>` : '');
     row.querySelector('.nm').textContent = s.name;
+    if (s.mat && s.mat !== 'plastic') { const b = document.createElement('span'); b.className = 'mt'; b.textContent = MAT_SHORT[s.mat]; row.insertBefore(b, row.querySelector('.ct')); }
     // lampada: questo colore fa da diffusore?
     const it = studio.selItem();
     if (it.lamp.on) {
@@ -207,6 +208,7 @@ function renderSlots() {
   });
   $('slotAdd').disabled = !pm().canAddSlot();
   wheel.set(pm().slots[selSlot].color);
+  renderMat();
   updateUndo();
 }
 function selectSlot(i) {
@@ -214,12 +216,39 @@ function selectSlot(i) {
   [...$('slots').children].forEach((r, k) => r.classList.toggle('on', k === i));
   const r = $('slots').children[i];
   if (r) r.scrollIntoView({ block: 'nearest' });
-  if (pm()) wheel.set(pm().slots[i].color);
+  if (pm()) { wheel.set(pm().slots[i].color); renderMat(); }
 }
 function setSlotColor(i, c) {
   studio.setColor(i, c);
   renderSlots(); persistScene();
 }
+// materiale del colore scelto: plastica, silk, trasparente, metallizzato + finitura
+const MAT_SHORT = { silk: 'silk', clear: 'trasparente', metal: 'metallo' };
+const FIN_WORDS = { plastic: ['lucida', 'satinata', 'opaca'], silk: ['lucidissima', 'lucida', 'satinata'], clear: ['limpida', 'satinata', 'smerigliata'], metal: ['specchio', 'lucida', 'spazzolata'] };
+function finLabel(mat, f) { const w = FIN_WORDS[mat] || FIN_WORDS.plastic; return w[f < 0.34 ? 0 : f < 0.67 ? 1 : 2]; }
+function renderMat() {
+  const s = pm() && pm().slots[selSlot];
+  if (!s) return;
+  const mat = s.mat || 'plastic', f = s.finish ?? 0.5;
+  $('slotMat').value = mat;
+  $('slotFin').value = Math.round(f * 100);
+  $('finVal').textContent = finLabel(mat, f);
+}
+$('slotMat').onchange = e => {
+  if (!pm()) return;
+  studio.setSlotMat(selSlot, e.target.value, null);
+  renderSlots(); persistScene();
+  if (e.target.value === 'clear') toast('Trasparente: nel render del sito conviene la qualità Buona o Alta', 4000);
+};
+let finT;
+$('slotFin').oninput = e => {
+  if (!pm()) return;
+  const f = +e.target.value / 100;
+  studio.setSlotMat(selSlot, null, f);
+  $('finVal').textContent = finLabel(pm().slots[selSlot].mat || 'plastic', f);
+  clearTimeout(finT); finT = setTimeout(persistScene, 400);
+};
+
 // ruota dei colori: cambia il colore scelto nella lista (dal vivo mentre si trascina)
 const wheel = new ColorWheel($('wheel'), {
   onInput: c => {
@@ -699,7 +728,7 @@ function persistScene() {
   clearTimeout(persistT);
   persistT = setTimeout(() => {
     idbSet('scene', {
-      items: studio.items.map(it => ({ name: it.name, meta: it.meta, pos: it.pm.pos, tri: it.pm.tri, slots: it.pm.slots.map(s => ({ name: s.name, color: s.color })), lamp: it.lamp, ...studio.itemPose(it) })),
+      items: studio.items.map(it => ({ name: it.name, meta: it.meta, pos: it.pm.pos, tri: it.pm.tri, slots: it.pm.slots.map(s => ({ ...s })), lamp: it.lamp, ...studio.itemPose(it) })),
       props: studio.props,
       walls: studio.walls,
     });

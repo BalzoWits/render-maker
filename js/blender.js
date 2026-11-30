@@ -4,8 +4,8 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { zipSync, strToU8 } from 'three/addons/libs/fflate.module.js';
-import { buildEnv, ENVS } from './envs.js?v=mx382q0m';
-import { kelvinColor } from './view.js?v=mx382q0m';
+import { buildEnv, ENVS } from './envs.js?v=mx3e43dq';
+import { kelvinColor } from './view.js?v=mx3e43dq';
 
 const CATCHER = 'Fondale ombra';
 // cieli HDRI di Poly Haven (CC0) che lo script scarica: studio per i fondali, interno con finestre per le
@@ -103,7 +103,8 @@ export async function exportBlender(studio, o) {
   root.add(objs);
   // i nomi dei materiali dicono allo script che cosa sono: "RM PLA ..." plastica, "RM diffusore ..." plastica
   // traslucida di una lampada (con la sua densita' di diffusione in cfg.diffusers)
-  const diffusers = {}, lamps = [];
+  // "RM silk", "RM vetro", "RM metallo": materiali dei colori; cfg.finishes: finitura (0 lucida .. 1 satinata)
+  const diffusers = {}, lamps = [], finishes = {};
   studio.items.forEach((it, k) => {
     const g = new THREE.Group();
     g.name = it.name;
@@ -115,8 +116,11 @@ export async function exportBlender(studio, o) {
       m.userData = {}; // dati interni del sito: non vanno nel file
       m.material = m.material.clone();
       m.material.emissive.set(0); m.material.emissiveIntensity = 0;
-      m.material.name = `RM ${dif ? 'diffusore' : 'PLA'} ${k + 1}.${i + 1} ${m.material.color.getHexString()}`;
+      const slot = it.pm.slots[i] || {};
+      const kind = dif ? 'diffusore' : { silk: 'silk', clear: 'vetro', metal: 'metallo' }[slot.mat] || 'PLA';
+      m.material.name = `RM ${kind} ${k + 1}.${i + 1} ${m.material.color.getHexString()}`;
       if (dif) diffusers[m.material.name] = { density: scatterDensity(it) };
+      finishes[m.material.name] = slot.finish ?? 0.5;
       g.add(m);
     }
     objs.add(g);
@@ -144,6 +148,7 @@ export async function exportBlender(studio, o) {
     lights,
     lamps,
     diffusers,
+    finishes,
     night: !!studio.night,
     world: { strength: env.envIntensity, rotation: env.group.rotation.y, hdri: HDRI[studio.envKey] || null },
     environment: ENVS[studio.envKey].name,

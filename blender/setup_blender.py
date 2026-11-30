@@ -115,16 +115,65 @@ def rilievo(mat, bsdf, forza, distanza, immagine=True, bevel=0.0, rumore=0.0):
     nt.links.new(bump.outputs['Normal'], ingresso(bsdf, 'Normal'))
 
 
-def pla(mat):
+def pla(mat, finitura=0.5):
     """PLA stampato: satinato, un filo di traslucenza, micro-rilievo e spigoli appena smussati."""
     b = principled(mat)
     if b is None:
         return
-    imposta(b, 0.38, 'Roughness')
+    imposta(b, 0.25 + 0.35 * finitura, 'Roughness')
     imposta(b, 0.12, 'Subsurface Weight', 'Subsurface')
     imposta(b, (1.0, 0.9, 0.8), 'Subsurface Radius')
     imposta(b, 0.0015, 'Subsurface Scale')
     rilievo(mat, b, 0.12, 0.00004, immagine=False, bevel=0.0004, rumore=4000)
+
+
+def silk(mat, finitura):
+    """PLA silk: plastica molto lucida e perlacea (vernice trasparente sopra, un filo di riflesso metallico)."""
+    b = principled(mat)
+    if b is None:
+        return
+    imposta(b, 0.06 + 0.3 * finitura, 'Roughness')
+    imposta(b, 0.15, 'Metallic')
+    imposta(b, 1.0, 'Coat Weight', 'Clearcoat')
+    imposta(b, 0.03 + 0.2 * finitura, 'Coat Roughness', 'Clearcoat Roughness')
+    imposta(b, 0.4, 'Sheen Weight', 'Sheen')
+    rilievo(mat, b, 0.06, 0.00004, immagine=False, bevel=0.0004, rumore=4000)
+
+
+def vetro(mat, finitura):
+    """Plastica trasparente (PETG/resina): trasmissione, rugosita' dalla finitura, tinta che cresce con lo spessore."""
+    b = principled(mat)
+    out = uscita(mat)
+    if b is None or out is None:
+        return
+    colore = tuple(ingresso(b, 'Base Color').default_value)
+    # in superficie quasi bianco (la tinta la da' lo spessore, come un vetro colorato)
+    imposta(b, tuple(0.55 + 0.45 * c for c in colore[:3]) + (1.0,), 'Base Color')
+    imposta(b, 1.0, 'Transmission Weight', 'Transmission')
+    imposta(b, 0.02 + 0.45 * finitura, 'Roughness')
+    imposta(b, 1.5, 'IOR')
+    imposta(b, 0.0, 'Subsurface Weight', 'Subsurface')
+    nt = mat.node_tree
+    ab = nt.nodes.new('ShaderNodeVolumeAbsorption')
+    ab.location = (b.location.x, b.location.y - 600)
+    ab.inputs['Color'].default_value = colore
+    ab.inputs['Density'].default_value = 40.0
+    nt.links.new(ab.outputs['Volume'], out.inputs['Volume'])
+
+
+def metallo(mat, finitura):
+    """Metallizzato: metallo del colore scelto, da lucido a specchio a spazzolato."""
+    b = principled(mat)
+    if b is None:
+        return
+    imposta(b, 1.0, 'Metallic')
+    imposta(b, 0.08 + 0.45 * finitura, 'Roughness')
+    imposta(b, 0.0, 'Subsurface Weight', 'Subsurface')
+    try:
+        b.distribution = 'MULTI_GGX'
+    except TypeError:
+        pass
+    rilievo(mat, b, 0.05, 0.00004, immagine=False, bevel=0.0004, rumore=4000)
 
 
 def diffusore(mat, densita):
@@ -151,16 +200,27 @@ def diffusore(mat, densita):
 
 def materiali(cfg):
     dif = cfg.get('diffusers', {})
+    fin = cfg.get('finishes', {})
+
+    def cerca(diz, n, predef):
+        # Blender aggiunge ".001" ai nomi doppi: si cerca anche cosi'
+        return next((v for k, v in diz.items() if n == k or n.startswith(k + '.')), predef)
+
     for m in bpy.data.materials:
         if not m.use_nodes:
             continue
         n = m.name
+        f = cerca(fin, n, 0.5)
         if n.startswith('RM diffusore'):
-            # Blender aggiunge ".001" ai nomi doppi: si cerca anche cosi'
-            densita = next((v['density'] for k, v in dif.items() if n == k or n.startswith(k + '.')), 800)
-            diffusore(m, densita)
+            diffusore(m, cerca(dif, n, {}).get('density', 800))
         elif n.startswith('RM PLA'):
-            pla(m)
+            pla(m, f)
+        elif n.startswith('RM silk'):
+            silk(m, f)
+        elif n.startswith('RM vetro'):
+            vetro(m, f)
+        elif n.startswith('RM metallo'):
+            metallo(m, f)
         else:
             b = principled(m)
             if b is None:

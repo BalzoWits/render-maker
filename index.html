@@ -7,7 +7,7 @@
 <meta name="description" content="Render fotorealistici dei modelli per la stampa 3D (STL, 3MF, OBJ) da pubblicare su MakerWorld: ambienti, inquadrature, colori dei filamenti. Tutto nel browser.">
 <meta name="theme-color" content="#f6f5f2">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f343b'/%3E%3Cpath d='M16 7l8 4.5v9L16 25l-8-4.5v-9z M8 11.5l8 4.5 8-4.5 M16 16v9' fill='none' stroke='%23f6f5f2' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=mx382q0m">
+<link rel="stylesheet" href="style.css?v=mx3e43dq">
 <script type="importmap">
 { "imports": {
   "three": "./lib/three.module.js",
@@ -162,6 +162,12 @@
     <p class="note" id="toolNote"></p>
     <div class="slots" id="slots"></div>
     <div id="wheel"></div>
+    <div id="matBox">
+      <div class="field"><span>Materiale</span><select id="slotMat">
+        <option value="plastic">Plastica</option><option value="silk">Plastica lucida (silk)</option>
+        <option value="clear">Trasparente</option><option value="metal">Metallizzato</option></select></div>
+      <div class="field"><span>Finitura</span><input type="range" id="slotFin" min="0" max="100" step="1"><b class="val" id="finVal"></b></div>
+    </div>
     <div class="sw" id="palette"></div>
     <div class="row" id="slotTools">
       <button type="button" class="btn" id="slotAdd" title="Nuovo colore da dipingere">+ Colore</button>
@@ -190,6 +196,6 @@
 
 <div id="toast" class="toast"></div>
 <input type="file" id="fileModel" accept=".stl,.3mf,.obj" hidden>
-<script type="module" src="js/app.js?v=mx382q0m"></script>
+<script type="module" src="js/app.js?v=mx3e43dq"></script>
 </body>
 </html>

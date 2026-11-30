@@ -5,8 +5,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
-import { buildEnv, defaultProps, ENVS, WALL_ENVS, wallZFor } from './envs.js?v=mx382q0m';
-import { createTracer } from './tracer.js?v=mx382q0m';
+import { buildEnv, defaultProps, ENVS, WALL_ENVS, wallZFor } from './envs.js?v=mx3e43dq';
+import { createTracer } from './tracer.js?v=mx3e43dq';
 
 const FOV = 30;
 const deg = d => d * Math.PI / 180, rad2deg = r => r * 180 / Math.PI;
@@ -40,13 +40,50 @@ const BULB_CD = 0.004, GLOW_PREVIEW = 0.9, GLOW_TRACE = 3;
 /** Materiale dell'anteprima: colori per vertice + "glow" (1 sui triangoli del diffusore di una lampada). */
 function modelMaterial() {
   const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.42, metalness: 0, side: THREE.DoubleSide, emissive: 0x000000 });
+  // pbr (per vertice): ruvidita', metallo, trasparenza del materiale del colore (anteprima approssimata)
   m.onBeforeCompile = sh => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float glow;\nvarying float vGlow;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGlow;')
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float glow;\nattribute vec3 pbr;\nvarying float vGlow;\nvarying vec3 vPbr;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;\nvPbr = pbr;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGlow;\nvarying vec3 vPbr;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= 1.0 - 0.6 * vPbr.z;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = vPbr.x;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vPbr.y;')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vGlow * vColor.rgb;');
   };
   return m;
+}
+
+// Materiali dei colori: plastica (PLA), plastica lucida (silk), trasparente (PETG/resina), metallizzato.
+// finish: 0 = lucida/limpida, 1 = satinata/smerigliata/spazzolata.
+export const MATS = {
+  plastic: { name: 'Plastica' },
+  silk: { name: 'Plastica lucida (silk)' },
+  clear: { name: 'Trasparente' },
+  metal: { name: 'Metallizzato' },
+};
+/** Proprieta' fisiche del materiale di un colore (per il render e, approssimate, per l'anteprima). */
+export function matParams(slot) {
+  const f = slot.finish ?? 0.5;
+  switch (slot.mat) {
+    case 'silk': return { roughness: 0.06 + 0.3 * f, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.03 + 0.2 * f, transmission: 0 };
+    case 'clear': return { roughness: 0.02 + 0.45 * f, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, transmission: 1, ior: 1.5 };
+    case 'metal': return { roughness: 0.08 + 0.45 * f, metalness: 1, clearcoat: 0, clearcoatRoughness: 0, transmission: 0 };
+    default: return { roughness: 0.25 + 0.35 * f, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, transmission: 0 };
+  }
+}
+/** Applica il materiale di un colore a un materiale three.js (render). */
+function applyMat(m, slot) {
+  const p = matParams(slot);
+  m.roughness = p.roughness; m.metalness = p.metalness;
+  m.clearcoat = p.clearcoat; m.clearcoatRoughness = p.clearcoatRoughness;
+  m.transmission = p.transmission;
+  m.ior = p.ior || 1.5;
+  if (p.transmission) {
+    // vetro colorato: la tinta cresce con lo spessore attraversato
+    m.thickness = 0.01;
+    m.attenuationColor.set(slot.color);
+    m.attenuationDistance = 0.03;
+  } else { m.thickness = 0; m.attenuationDistance = Infinity; m.attenuationColor.set(0xffffff); }
 }
 
 export class Studio {
@@ -190,6 +227,7 @@ export class Studio {
     n.scale(0.001, 0.001, 0.001);
     n.setAttribute('color', new THREE.BufferAttribute(new Float32Array(item.pm.n * 9), 3));
     n.setAttribute('glow', new THREE.BufferAttribute(new Float32Array(item.pm.n * 3), 1));
+    n.setAttribute('pbr', new THREE.BufferAttribute(new Float32Array(item.pm.n * 9), 3));
     n.computeBoundingBox(); n.computeBoundingSphere();
     // albero per trovare in fretta i triangoli sotto il mouse e sotto il pennello (aggiunge solo un indice)
     n.boundsTree = new MeshBVH(n);
@@ -284,6 +322,16 @@ export class Studio {
       a[o] = a[o + 3] = a[o + 6] = c.r; a[o + 1] = a[o + 4] = a[o + 7] = c.g; a[o + 2] = a[o + 5] = a[o + 8] = c.b;
     }
     attr.needsUpdate = true;
+    // materiale di ogni colore (anteprima): ruvidita', metallo, trasparenza
+    const pbrAttr = item.mesh.geometry.attributes.pbr, pb = pbrAttr.array;
+    const pp = pm.slots.map(s => { const p = matParams(s); return [p.roughness, p.metalness, p.transmission ? 1 : 0]; });
+    for (let t = 0, o = 0; t < pm.n; t++, o += 9) {
+      const p = pp[tri[t]] || pp[0];
+      for (let v = 0; v < 9; v += 3) { pb[o + v] = p[0]; pb[o + v + 1] = p[1]; pb[o + v + 2] = p[2]; }
+    }
+    pbrAttr.needsUpdate = true;
+    const anyClear = pp.some(p => p[2] > 0);
+    if (item.mesh.material.transparent !== anyClear) { item.mesh.material.transparent = anyClear; item.mesh.material.needsUpdate = true; }
     this._updateLamp(item);
     this.dirty = true;
   }
@@ -326,7 +374,21 @@ export class Studio {
     if (!it) return;
     it.pm.slots[i].color = color;
     this.updateColors(it);
-    if (this.tracing && it.traceMats && it.traceMats[i]) { it.traceMats[i].color.set(color); this.tracer.updateMaterials(); }
+    if (this.tracing && it.traceMats && it.traceMats[i]) { it.traceMats[i].color.set(color); applyMat(it.traceMats[i], it.pm.slots[i]); this.tracer.updateMaterials(); }
+  }
+  /** Materiale (plastic | silk | clear | metal) e finitura (0 lucida .. 1 satinata) di un colore dell'oggetto scelto. */
+  setSlotMat(i, mat, finish) {
+    const it = this.selItem();
+    if (!it || !it.pm.slots[i]) return;
+    const s = it.pm.slots[i];
+    if (mat != null) s.mat = mat;
+    if (finish != null) s.finish = finish;
+    this.updateColors(it);
+    if (this.tracing) {
+      // trasparente o no cambia il tipo di superficie: si rifa' la scena; se no basta aggiornare i materiali
+      if (mat != null) this._buildTraceScene();
+      else if (it.traceMats && it.traceMats[i]) { applyMat(it.traceMats[i], s); this.tracer.updateMaterials(); }
+    }
   }
   /** Triangoli ridipinti: anteprima subito, render rifatto (la divisione per colore cambia). */
   colorsChanged(item = this.selItem()) {
@@ -1009,11 +1071,12 @@ export class Studio {
     const P = geo.attributes.position.array, N = geo.attributes.normal.array;
     const counts = pm.counts();
     it.traceMats = pm.slots.map((s, i) => (it.traceMats && it.traceMats[i]) || new THREE.MeshPhysicalMaterial({ roughness: 0.42, metalness: 0, side: THREE.DoubleSide }));
-    pm.slots.forEach((s, i) => it.traceMats[i].color.set(s.color));
+    pm.slots.forEach((s, i) => { it.traceMats[i].color.set(s.color); applyMat(it.traceMats[i], s); });
     // lampada: il diffusore emette luce (sul sito non si simula la luce che attraversa la plastica: lo fa Blender)
     const L = it.lamp, lampOn = L.on && L.diffuser.length > 0, col = kelvinColor(L.temp);
     pm.slots.forEach((s, i) => {
       const m = it.traceMats[i], dif = lampOn && L.diffuser.includes(i);
+      if (dif) applyMat(m, { ...s, mat: 'plastic' }); // il diffusore resta plastica (la luce la fa l'emissione)
       m.emissive.copy(dif ? col.clone().lerp(new THREE.Color(1, 1, 1), 0.45).multiply(m.color) : new THREE.Color(0));
       m.emissiveIntensity = dif ? GLOW_TRACE * L.power : 0;
     });

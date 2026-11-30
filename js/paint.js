@@ -1,7 +1,7 @@
 // Colori del modello come in Bambu Studio: ogni triangolo ha il suo colore (slot = filamento).
 // Pennello (sfera attorno al punto toccato), secchiello (riempie fino agli spigoli piu' netti dell'angolo scelto),
 // divisione di un colore nei suoi pezzi staccati, annulla/ripeti.
-import { weld, DEFAULT_COLOR } from './loaders.js?v=mx382q0m';
+import { weld, DEFAULT_COLOR } from './loaders.js?v=mx3e43dq';
 
 const MAX_SLOTS = 64;
 const MAX_UNDO = 20;
@@ -180,7 +180,7 @@ export class PaintModel {
     order.forEach((k, r) => {
       if (r === 0) { slotOf.set(k, i); return; }
       if (!this.canAddSlot()) { slotOf.set(k, slotOf.get(order[r - 1])); return; }
-      this.slots.push({ name: `${base.name} · ${r + 1}`, color: base.color });
+      this.slots.push({ ...base, name: `${base.name} · ${r + 1}` });
       slotOf.set(k, this.slots.length - 1);
     });
     for (const t of list) this.tri[t] = slotOf.get(comp[t]);
