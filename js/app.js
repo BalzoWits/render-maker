@@ -1,13 +1,13 @@
 // Render Maker: pannelli, apertura dei file, render e salvataggio delle immagini.
 import { zipSync } from 'three/addons/libs/fflate.module.js';
-import { Studio, DEFAULT_VIEWS } from './view.js?v=mx36m8io';
+import { Studio, DEFAULT_VIEWS } from './view.js?v=mx382q0m';
 import * as THREE from 'three';
-import { ENVS, ENV_THUMBS, PROP_NAMES } from './envs.js?v=mx36m8io';
-import { loadModel } from './loaders.js?v=mx36m8io';
-import { ColorWheel } from './colorwheel.js?v=mx36m8io';
-import { exportBlender } from './blender.js?v=mx36m8io';
-import { PaintModel } from './paint.js?v=mx36m8io';
-import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mx36m8io';
+import { ENVS, ENV_THUMBS, PROP_NAMES, WALL_ENVS } from './envs.js?v=mx382q0m';
+import { loadModel } from './loaders.js?v=mx382q0m';
+import { ColorWheel } from './colorwheel.js?v=mx382q0m';
+import { exportBlender } from './blender.js?v=mx382q0m';
+import { PaintModel } from './paint.js?v=mx382q0m';
+import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mx382q0m';
 
 const $ = id => document.getElementById(id);
 
@@ -314,11 +314,12 @@ function renderItems() {
   const sel = studio.selected;
   studio.items.forEach(it => {
     const row = document.createElement('div');
-    row.className = 'slot item' + (sel === it ? ' on' : '');
+    row.className = 'slot item' + (studio.isSelected(it) ? ' on' : '');
     const [x, y, z] = studio.sizeMm(it);
-    row.innerHTML = `<span class="ico">◆</span><span class="nm"></span><span class="ct">${Math.round(x)}×${Math.round(y)}×${Math.round(z)} mm</span>`;
+    row.innerHTML = `<span class="ico">${it.hang ? '▣' : '◆'}</span><span class="nm"></span><span class="ct">${Math.round(x)}×${Math.round(y)}×${Math.round(z)} mm</span>`;
     row.querySelector('.nm').textContent = it.name;
-    row.onclick = () => studio.select(it);
+    row.title = 'Clic: scegli. Shift o Ctrl + clic: aggiungi o togli dalla selezione';
+    row.onclick = e => studio.select(it, e.shiftKey || e.ctrlKey || e.metaKey);
     box.appendChild(row);
   });
   if (S.env === 'scrivania') {
@@ -332,14 +333,23 @@ function renderItems() {
   }
   if (!box.children.length) box.innerHTML = '<p class="note">Nessun oggetto: apri o trascina un modello.</p>';
   $('campad').hidden = !hasItems();
-  const it = studio.selItem();
-  for (const id of ['itemDup', 'itemDel', 'itemFrame']) $(id).disabled = !it;
-  document.querySelectorAll('[data-rot]').forEach(b => { b.disabled = !it; });
-  $('propsReset').hidden = S.env !== 'scrivania';
+  const it = studio.selItem(), n = studio.selection.length;
+  for (const id of ['itemDup', 'itemDel', 'itemFrame', 'itemDrop']) $(id).disabled = !n;
+  document.querySelectorAll('[data-rot]').forEach(b => { b.disabled = !n; });
+  $('itemSplit').disabled = n !== 1;
+  $('itemMerge').disabled = n < 2;
+  $('alignBox').hidden = n < 2;
+  const wallEnv = WALL_ENVS.includes(S.env);
+  $('hangRow').hidden = !wallEnv || !n;
+  $('itemHang').checked = n > 0 && studio.selection.every(x => x.hang);
+  document.querySelectorAll('#gizmoSeg button').forEach(b => b.classList.toggle('on', b.dataset.g === studio.gizmoMode));
+  $('propsReset').hidden = !wallEnv;
+  $('propsReset').textContent = S.env === 'scrivania' ? 'Rimetti a posto muro e oggetti della scrivania' : 'Rimetti il muro dietro agli oggetti';
   $('itemNote').textContent = sel && sel.prop
-    ? 'Trascinalo per spostarlo; l’anello lo gira su se stesso.'
-    : it ? 'Trascina l’oggetto per spostarlo, gli anelli lo ruotano (dopo ricade appoggiato). Fuori dagli oggetti: giri la vista.'
-      : 'Clic su un oggetto per sceglierlo, trascinalo per spostarlo. Fuori dagli oggetti: giri la vista.';
+    ? 'Trascinalo per spostarlo; con Ruota lo giri su se stesso.'
+    : n > 1 ? `${n} oggetti scelti: si spostano e ruotano insieme. Shift/Ctrl + clic per aggiungerne o toglierne.`
+      : it ? (it.hang && wallEnv ? 'Appeso: trascinalo per farlo scorrere sul muro.' : 'Trascinalo sul piano; con le frecce anche in altezza. Shift/Ctrl + clic: più oggetti. Fuori dagli oggetti: giri la vista.')
+        : 'Clic su un oggetto per sceglierlo, trascinalo per spostarlo. Fuori dagli oggetti: giri la vista.';
 }
 studio.onSelect = () => { selSlot = 0; renderItems(); renderSlots(); renderModelInfo(); renderLamp(); };
 
@@ -386,24 +396,50 @@ studio.onItemsChanged = () => { renderItems(); persistScene(); };
 document.querySelectorAll('[data-rot]').forEach(b => b.onclick = () => studio.rotate90(+b.dataset.rot));
 $('itemAdd').onclick = () => { openMode = 'add'; $('fileModel').click(); };
 $('itemDup').onclick = () => {
-  const it = studio.selItem();
-  if (!it) return;
-  const pm = new PaintModel(it.pm.pos, it.pm.tri.slice(), it.pm.slots.map(s => ({ ...s })));
-  const copy = studio.addItem({ name: it.name, pm, meta: { ...it.meta }, lamp: JSON.parse(JSON.stringify(it.lamp)), q: it.mesh.quaternion.toArray() });
-  studio.select(copy);
+  const sel = [...studio.selection];
+  if (!sel.length) return;
+  const copies = sel.map(it => {
+    const pm = new PaintModel(it.pm.pos, it.pm.tri.slice(), it.pm.slots.map(s => ({ ...s })));
+    return studio.addItem({ name: it.name, pm, meta: { ...it.meta }, lamp: JSON.parse(JSON.stringify(it.lamp)), q: it.mesh.quaternion.toArray(), hang: it.hang, rest: it.rest, y: it.rest ? null : it.mesh.position.y }, false);
+  });
+  studio.sceneChanged();
+  studio.select(copies[0]);
+  for (const c of copies.slice(1)) studio.select(c, true);
   if (!moved) goView(S.view);
   persistScene();
 };
-$('itemDel').onclick = () => {
-  const it = studio.selItem();
-  if (!it) return;
-  studio.removeItem(it);
+function deleteSelection() {
+  const sel = [...studio.selection];
+  if (!sel.length) return;
+  for (const it of sel) studio.removeItem(it, false);
+  studio.sceneChanged();
   if (!hasItems()) { $('empty').hidden = false; if (mode === 'render') setMode('preview'); }
   else if (!moved) goView(S.view);
   renderItems(); renderSlots(); renderModelInfo(); persistScene();
+}
+$('itemDel').onclick = deleteSelection;
+$('itemFrame').onclick = () => { if (studio.selection.length) { applying = true; studio.applyView(viewDef(S.view), studio.selection); requestAnimationFrame(() => { applying = false; }); moved = true; renderViews(); } };
+$('propsReset').onclick = () => { studio.resetProps(); renderItems(); toast(S.env === 'scrivania' ? 'Muro e oggetti della scrivania rimessi attorno agli oggetti' : 'Muro rimesso dietro agli oggetti'); };
+// sposta / ruota, appoggia, separa, unisci, allinea, appendi
+function setGizmo(m) { studio.setGizmoMode(m); renderItems(); }
+document.querySelectorAll('#gizmoSeg button').forEach(b => b.onclick = () => setGizmo(b.dataset.g));
+$('itemDrop').onclick = () => studio.dropSelection();
+$('itemSplit').onclick = () => {
+  const it = studio.selItem();
+  if (!it) return;
+  const parts = studio.splitItem(it, PaintModel);
+  if (!parts.length) { toast('È un pezzo unico: non c’è niente da separare'); return; }
+  renderModelInfo(); persistScene();
+  toast(`Separato in ${parts.length} oggetti: ora puoi spostarli uno per uno`);
 };
-$('itemFrame').onclick = () => { const it = studio.selItem(); if (it) { applying = true; studio.applyView(viewDef(S.view), it); requestAnimationFrame(() => { applying = false; }); moved = true; renderViews(); } };
-$('propsReset').onclick = () => { studio.resetProps(); renderItems(); toast('Tazza, portapenne e quaderno rimessi attorno agli oggetti'); };
+$('itemMerge').onclick = () => {
+  if (studio.selection.length < 2) return;
+  studio.mergeSelection(PaintModel);
+  renderModelInfo(); persistScene();
+  toast('Oggetti uniti in uno solo');
+};
+document.querySelectorAll('[data-al]').forEach(b => b.onclick = () => { const [ax, w] = b.dataset.al.split(','); studio.align(ax, w); });
+$('itemHang').onchange = e => { studio.setHang(e.target.checked); if (!moved) goView(S.view); };
 
 // ---------- qualita' ----------
 function renderQuality() {
@@ -665,6 +701,7 @@ function persistScene() {
     idbSet('scene', {
       items: studio.items.map(it => ({ name: it.name, meta: it.meta, pos: it.pm.pos, tri: it.pm.tri, slots: it.pm.slots.map(s => ({ name: s.name, color: s.color })), lamp: it.lamp, ...studio.itemPose(it) })),
       props: studio.props,
+      walls: studio.walls,
     });
   }, 400);
 }
@@ -681,7 +718,8 @@ async function restoreScene() {
   }
   if (!sc || !sc.items || !sc.items.length) return;
   studio.setProps(sc.props);
-  for (const s of sc.items) studio.addItem({ name: s.name, pm: new PaintModel(s.pos, s.tri, s.slots), meta: s.meta || {}, lamp: s.lamp, q: s.q, p: s.p }, false);
+  studio.setWalls(sc.walls);
+  for (const s of sc.items) studio.addItem({ name: s.name, pm: new PaintModel(s.pos, s.tri, s.slots), meta: s.meta || {}, lamp: s.lamp, q: s.q, p: s.p, y: s.y, rest: s.rest, hang: s.hang }, false);
   studio.sceneChanged();
   studio.select(studio.items[0]);
   $('empty').hidden = true;
@@ -716,6 +754,13 @@ window.addEventListener('keydown', e => {
   const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
   if (arrow && studio.items.length) { e.preventDefault(); studio.nudge(arrow[0] * 0.03, arrow[1] * 0.03); return; }
   if ((e.key === '+' || e.key === '-') && studio.items.length) { studio.nudge(0, 0, e.key === '+' ? 0.94 : 1.064); return; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && studio.selection.length) { e.preventDefault(); deleteSelection(); return; }
+  if (!e.ctrlKey && !e.metaKey && studio.selection.length) {
+    const k = e.key.toLowerCase();
+    if (k === 'm') { setGizmo('translate'); return; }
+    if (k === 'r') { setGizmo('rotate'); return; }
+    if (k === 'd') { studio.dropSelection(); return; }
+  }
   if (e.key === '[') { setBrush(S.brush / 1.25); return; }
   if (e.key === ']') { setBrush(S.brush * 1.25); return; }
   const tk = { v: 'orbit', b: 'brush', f: 'bucket' }[e.key.toLowerCase()];

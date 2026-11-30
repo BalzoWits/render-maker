@@ -5,7 +5,7 @@
 // Unita': metri. Il modello e' centrato in X/Z e appoggiato su Y = 0. U = misura di riferimento del modello.
 import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { texture } from './textures.js?v=mx36m8io';
+import { texture } from './textures.js?v=mx382q0m';
 
 let rectReady = false;
 export const NIGHT = 0.06; // luci dell'ambiente di sera
@@ -223,6 +223,21 @@ function deskProps(pos) {
   return g;
 }
 
+/**
+ * Posizione del muro (Z) negli ambienti con un muro fermo: dietro agli oggetti appoggiati (e a quelli da ufficio).
+ * Si calcola una volta e poi la vista la tiene ferma (cosi' gli oggetti appesi restano sul muro).
+ */
+export function wallZFor(key, U, box, props) {
+  U = Math.max(U, 0.015);
+  let backZ = box.min.z;
+  if (key === 'scrivania' && props) for (const p of Object.values(props)) backZ = Math.min(backZ, p.z - 0.06);
+  if (key === 'scrivania') return Math.min(-8 * U, backZ - 5 * U);
+  if (key === 'muro') return Math.min(-2.2 * U, backZ - 0.8 * U);
+  if (key === 'mensola') return box.min.z - 0.35 * U;
+  return null;
+}
+export const WALL_ENVS = ['muro', 'scrivania', 'mensola'];
+
 /** Luci da studio: principale a sinistra, riempimento a destra, controluce dall'alto dietro. */
 function studioRig(rig, U, target, k = 1, hardKey = false) {
   if (hardKey) sun(rig, -55, 36, 2.0 * k, '#fffaf2', U, target);
@@ -286,7 +301,8 @@ export function buildEnv(key, o) {
       // ambiente fermo: muro dietro a tutti gli oggetti (e agli oggetti da ufficio), pareti oltre i lati
       let backZ = box.min.z, maxX = Math.max(Math.abs(box.min.x), Math.abs(box.max.x));
       if (desk && o.props) for (const p of Object.values(o.props)) { backZ = Math.min(backZ, p.z - 0.06); maxX = Math.max(maxX, Math.abs(p.x) + 0.12); }
-      const wallZ = desk ? Math.min(-8 * U, backZ - 5 * U) : Math.min(-2.2 * U, backZ - 0.8 * U);
+      // muro fermo (lo tiene la vista); se non c'e' ancora, dietro agli oggetti
+      const wallZ = o.wallZ ?? wallZFor(key, U, box, o.props);
       const top = desk ? texMat('wood', 0.5, '#ffffff', 0.5) : texMat('plaster', 0.6, '#e9e6e1', 0.7);
       const d = Math.max(30 * U, box.max.z - wallZ + 12 * U);
       // stanza chiusa: piano da parete a parete, muro di fondo e due pareti laterali (la camera gira fino a 70°)
@@ -328,8 +344,8 @@ export function buildEnv(key, o) {
     }
     case 'mensola': {
       // mensola su misura: dietro agli oggetti, profonda e larga quanto serve
-      const wallZ = box.min.z - 0.35 * U;
-      const front = box.max.z + 0.8 * U;
+      const wallZ = o.wallZ ?? wallZFor(key, U, box, o.props);
+      const front = Math.max(box.max.z, wallZ + 0.5 * U) + 0.8 * U;
       const th = Math.max(0.012, 0.28 * U);
       const s = slab(Math.max(26 * U, 2 * Math.max(Math.abs(box.min.x), Math.abs(box.max.x)) + 4 * U), front - wallZ, th, 0.5, texMat('woodLight', 0.5, '#ffffff', 0.6));
       s.position.z = (front + wallZ) / 2;

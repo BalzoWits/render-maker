@@ -5,8 +5,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
-import { buildEnv, defaultProps, ENVS } from './envs.js?v=mx36m8io';
-import { createTracer } from './tracer.js?v=mx36m8io';
+import { buildEnv, defaultProps, ENVS, WALL_ENVS, wallZFor } from './envs.js?v=mx382q0m';
+import { createTracer } from './tracer.js?v=mx382q0m';
 
 const FOV = 30;
 const deg = d => d * Math.PI / 180, rad2deg = r => r * 180 / Math.PI;
@@ -71,22 +71,28 @@ export class Studio {
     this.controls.addEventListener('change', () => { this.dirty = true; if (this.onCameraChange) this.onCameraChange(); });
     this.controls.addEventListener('end', () => this._traceRotateEnd());
 
-    // anelli di rotazione sull'oggetto scelto
+    // frecce (sposta) o anelli (ruota) sugli oggetti scelti: agiscono su un perno al centro della selezione
+    this.pivot = new THREE.Object3D();
+    this.scene.add(this.pivot);
     this.tc = new TransformControls(this.camera, frame);
-    this.tc.setMode('rotate');
+    this.gizmoMode = 'translate';
+    this.tc.setMode(this.gizmoMode);
     this.tc.setSpace('world');
     this.tc.setSize(0.9);
     this.tc.addEventListener('dragging-changed', e => { this.controls.enabled = !e.value; });
-    this.tc.addEventListener('objectChange', () => this._onGizmoChange(false));
-    this.tc.addEventListener('mouseUp', () => this._onGizmoChange(true));
+    this.tc.addEventListener('mouseDown', () => this._gizmoStart());
+    this.tc.addEventListener('objectChange', () => this._gizmoMove(false));
+    this.tc.addEventListener('mouseUp', () => this._gizmoMove(true));
     this.tc.addEventListener('change', () => { this.dirty = true; });
     this.scene.add(this.tc.getHelper());
 
     this.modelGroup = new THREE.Group();
     this.scene.add(this.modelGroup);
     this.items = [];          // { id, name, pm, mesh, r, pts, traceMats, meta }
-    this.selected = null;     // oggetto scelto (o oggetto da ufficio: { prop: chiave })
+    this.selected = null;     // oggetto scelto principale (o oggetto da ufficio: { prop: chiave })
+    this.selection = [];      // oggetti scelti (Shift/Ctrl + clic per sceglierne piu' d'uno)
     this.props = null;        // posizioni degli oggetti da ufficio { chiave: { x, z, q } }
+    this.walls = {};          // muro fermo per ambiente { muro: z, scrivania: z, mensola: z }
     this.U = 0.05; this.box = new THREE.Box3(new THREE.Vector3(-0.05, 0, -0.05), new THREE.Vector3(0.05, 0.1, 0.05)); this.rxz = 0.05;
     this.envKey = 'bianco'; this.tint = null; this.light = 0; this.userExposure = 1;
     this.size = { w: 2048, h: 1536 };
@@ -132,33 +138,40 @@ export class Studio {
    * per metterlo accanto agli altri, meta (dati dell'app) }. Restituisce l'oggetto.
    */
   addItem(it, rebuild = true) {
-    const item = { id: nextId++, name: it.name, pm: it.pm, meta: it.meta || {}, lamp: { ...DEFAULT_LAMP, ...(it.lamp || {}) } };
+    const item = {
+      id: nextId++, name: it.name, pm: it.pm, meta: it.meta || {}, lamp: { ...DEFAULT_LAMP, ...(it.lamp || {}) },
+      // rest: appoggiato sul piano (ci ricade dopo le rotazioni); hang: appeso al muro
+      rest: it.rest !== false, hang: !!it.hang,
+    };
     this._buildMesh(item);
     item.mesh.quaternion.fromArray(it.q || [0, 0, 0, 1]);
-    if (it.p) item.mesh.position.set(it.p[0], 0, it.p[1]);
-    else this._placeBeside(item);
-    this._drop(item, true);
+    if (it.p) item.mesh.position.set(it.p[0], it.y ?? 0, it.p[1]);
+    else { this._placeBeside(item); if (it.y != null) item.mesh.position.y = it.y; }
+    if (it.y == null || item.rest) this._settle(item, true);
     this.items.push(item);
     this.modelGroup.add(item.mesh);
     if (rebuild) this.sceneChanged();
     return item;
   }
-  removeItem(item) {
+  removeItem(item, rebuild = true) {
     const i = this.items.indexOf(item);
     if (i < 0) return;
     this.items.splice(i, 1);
     this.modelGroup.remove(item.mesh);
     item.mesh.geometry.dispose();
-    if (this.selected === item) this.select(null);
-    this.sceneChanged();
+    this.selection = this.selection.filter(x => x !== item);
+    if (this.selected === item) this.select(this.selection[this.selection.length - 1] || null);
+    else this._attachGizmo();
+    if (rebuild) this.sceneChanged();
   }
   clearItems() {
     for (const it of this.items) { this.modelGroup.remove(it.mesh); it.mesh.geometry.dispose(); }
     this.items = [];
+    this.walls = {};
     this.select(null);
   }
-  /** Stato salvabile di un oggetto: posizione e rotazione. */
-  itemPose(item) { return { q: item.mesh.quaternion.toArray(), p: [item.mesh.position.x, item.mesh.position.z] }; }
+  /** Stato salvabile di un oggetto: posizione (anche l'altezza), rotazione, appoggiato o appeso. */
+  itemPose(item) { return { q: item.mesh.quaternion.toArray(), p: [item.mesh.position.x, item.mesh.position.z], y: item.mesh.position.y, rest: item.rest, hang: item.hang }; }
 
   /** Geometria nel riferimento dell'oggetto: Y in alto, centrata nel suo ingombro (il centro e' il perno). */
   _buildMesh(item) {
@@ -170,6 +183,7 @@ export class Studio {
     g.computeBoundingBox();
     const c = g.boundingBox.getCenter(new THREE.Vector3());
     g.translate(-c.x, -c.y, -c.z);
+    item.centerMm = c.clone(); // centro del modello (mm, Y in alto): serve per Separa e Unisci
     // normali morbide sulle curve, spigoli netti oltre i 30 gradi (stesso ordine dei triangoli); poi in metri
     const n = toCreasedNormals(g, deg(30));
     if (n !== g) g.dispose();
@@ -196,15 +210,41 @@ export class Studio {
     item.pts = new Float32Array(pts);
     this.updateColors(item);
   }
-  /** Appoggia l'oggetto sul piano (Y = 0): il punto piu' basso dopo la rotazione tocca il piano. */
-  _drop(item, exact) {
+  /** Punto piu' basso (Y) e piu' arretrato (Z) dell'oggetto ruotato, rispetto al suo centro. */
+  _extent(item, exact) {
     const P = exact ? item.mesh.geometry.attributes.position.array : item.pts;
     const e = new THREE.Matrix4().makeRotationFromQuaternion(item.mesh.quaternion).elements;
-    let minY = Infinity;
-    for (let k = 0; k < P.length; k += 3) { const y = e[1] * P[k] + e[5] * P[k + 1] + e[9] * P[k + 2]; if (y < minY) minY = y; }
-    item.mesh.position.y = -minY;
+    let minY = Infinity, minZ = Infinity;
+    for (let k = 0; k < P.length; k += 3) {
+      const y = e[1] * P[k] + e[5] * P[k + 1] + e[9] * P[k + 2], z = e[2] * P[k] + e[6] * P[k + 1] + e[10] * P[k + 2];
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+    }
+    return { minY, minZ };
+  }
+  /** Appoggia l'oggetto sul piano (Y = 0): il punto piu' basso dopo la rotazione tocca il piano. */
+  _drop(item, exact) {
+    item.mesh.position.y = -this._extent(item, exact).minY;
     item.mesh.updateMatrixWorld();
   }
+  /**
+   * Vincoli dell'oggetto: appeso -> aderisce al muro (e non sotto il piano); appoggiato -> sul piano;
+   * sollevato -> resta dov'e', ma non sotto il piano.
+   */
+  _settle(item, exact) {
+    const ex = this._extent(item, exact), p = item.mesh.position;
+    const wz = this.hangWallZ();
+    if (item.hang && wz != null) {
+      p.z = wz + 0.0003 - ex.minZ;
+      if (p.y + ex.minY < 0.001) p.y = 0.001 - ex.minY;
+    } else if (item.rest) p.y = -ex.minY;
+    else if (p.y + ex.minY < 0) { p.y = -ex.minY; item.rest = true; }
+    // gli oggetti appoggiati non vanno dietro al muro
+    if (!item.hang && wz != null && p.z + ex.minZ < wz + 0.0005) p.z = wz + 0.0005 - ex.minZ;
+    item.mesh.updateMatrixWorld();
+  }
+  /** Muro su cui si appendono gli oggetti nell'ambiente attuale (null se non c'e' un muro). */
+  hangWallZ() { return WALL_ENVS.includes(this.envKey) ? this._wallZ() : null; }
   /** Nuovo oggetto accanto agli altri, a destra, senza sovrapporsi. */
   _placeBeside(item) {
     if (!this.items.length) { item.mesh.position.set(0, 0, 0); return; }
@@ -305,52 +345,287 @@ export class Studio {
     };
     step();
   }
-  /** Oggetto (modello) scelto, o null se e' scelto un oggetto da ufficio o niente. */
+  /** Oggetto (modello) scelto principale, o null se e' scelto un oggetto da ufficio o niente. */
   selItem() { return this.selected && this.selected.pm ? this.selected : null; }
-  /** Sceglie un oggetto (modello o oggetto da ufficio) e ci mette gli anelli. */
-  select(sel) {
+  /**
+   * Sceglie un oggetto (modello o oggetto da ufficio). add: aggiunge o toglie dalla selezione (Shift/Ctrl + clic).
+   */
+  select(sel, add = false) {
+    if (sel && sel.pm && add) {
+      if (this.selection.includes(sel)) {
+        this.selection = this.selection.filter(x => x !== sel);
+        sel = this.selection[this.selection.length - 1] || null;
+      } else this.selection = [...this.selection.filter(x => x.pm), sel];
+    } else this.selection = sel && sel.pm ? [sel] : [];
     this.selected = sel;
-    const obj = sel ? (sel.pm ? sel.mesh : this._propObj(sel.prop)) : null;
-    if (obj && this.tool === 'orbit') this.tc.attach(obj); else this.tc.detach();
-    // gli oggetti da ufficio girano solo su se stessi
-    const prop = !!(sel && sel.prop);
-    this.tc.showX = this.tc.showZ = !prop;
-    this.dirty = true;
+    this._attachGizmo();
     if (this.onSelect) this.onSelect(sel);
   }
-  sizeMm(item) { const s = new THREE.Box3().setFromObject(item.mesh).getSize(new THREE.Vector3()).multiplyScalar(1000); return [s.x, s.z, s.y]; }
-  /** Rotazione di 90 gradi attorno a un asse del mondo (0 X, 1 Y, 2 Z) dell'oggetto scelto. */
-  rotate90(axis) {
-    const it = this.selItem();
-    if (!it) return;
-    const ax = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)][axis];
-    it.mesh.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(ax, Math.PI / 2));
-    this._drop(it, true);
-    this.sceneChanged();
-    if (this.onItemsChanged) this.onItemsChanged();
+  isSelected(item) { return this.selection.includes(item); }
+  /** Frecce o anelli: 'translate' | 'rotate'. */
+  setGizmoMode(m) {
+    this.gizmoMode = m;
+    this.tc.setMode(m);
+    this._attachGizmo();
   }
-  _onGizmoChange(end) {
+  /** Mette le frecce o gli anelli al centro degli oggetti scelti (o sull'oggetto da ufficio scelto). */
+  _attachGizmo() {
+    const sel = this.selected;
+    if (this.tool !== 'orbit' || !sel || this.tracing) { this.tc.detach(); this.dirty = true; return; }
+    const prop = !!sel.prop;
+    if (prop) {
+      const o = this._propObj(sel.prop);
+      if (!o) { this.tc.detach(); return; }
+      this.tc.attach(o);
+      // gli oggetti da ufficio stanno sul piano: si spostano in X/Z e girano solo su se stessi
+      this.tc.showX = this.gizmoMode === 'translate'; this.tc.showZ = this.gizmoMode === 'translate'; this.tc.showY = this.gizmoMode === 'rotate';
+    } else {
+      if (!this.selection.length) { this.tc.detach(); return; }
+      const b = new THREE.Box3();
+      for (const it of this.selection) b.union(new THREE.Box3().setFromObject(it.mesh));
+      this.pivot.position.copy(b.getCenter(new THREE.Vector3()));
+      this.pivot.quaternion.identity();
+      this.pivot.updateMatrixWorld();
+      this.tc.attach(this.pivot);
+      // appesi: niente freccia verso il muro
+      const allHang = this.selection.every(it => it.hang) && this.hangWallZ() != null;
+      this.tc.showX = this.tc.showY = true;
+      this.tc.showZ = !(allHang && this.gizmoMode === 'translate');
+    }
+    this.dirty = true;
+  }
+  _gizmoStart() {
+    if (this.selected && this.selected.prop) return;
+    this.pivot.updateMatrixWorld();
+    this._gz = {
+      pivot: this.pivot.matrixWorld.clone(),
+      items: this.selection.map(it => ({ it, m: it.mesh.matrixWorld.clone() })),
+    };
+  }
+  /** Frecce o anelli trascinati: gli oggetti scelti seguono il perno (end: a fine trascinamento, vincoli esatti). */
+  _gizmoMove(end) {
     const sel = this.selected;
     if (!sel) return;
-    if (sel.pm) this._drop(sel, end);
-    else {
-      // oggetto da ufficio: resta appoggiato, si ricorda la rotazione
+    if (sel.prop) {
+      // oggetto da ufficio: si ricordano posizione e rotazione
       const o = this._propObj(sel.prop);
-      if (o) { this.props[sel.prop].q = o.quaternion.toArray(); }
+      if (o) { o.position.y = 0; Object.assign(this.props[sel.prop], { x: o.position.x, z: o.position.z, q: o.quaternion.toArray() }); }
+    } else if (this._gz) {
+      this.pivot.updateMatrixWorld();
+      const delta = this.pivot.matrixWorld.clone().multiply(this._gz.pivot.clone().invert());
+      for (const { it, m } of this._gz.items) {
+        delta.clone().multiply(m).decompose(it.mesh.position, it.mesh.quaternion, new THREE.Vector3());
+        // spostato in altezza: non e' piu' appoggiato (ci torna se lo si porta giu' fino al piano)
+        if (this.gizmoMode === 'translate' && !it.hang) {
+          const minY = it.mesh.position.y + this._extent(it, false).minY;
+          it.rest = minY < 0.0008;
+        }
+        this._settle(it, end);
+      }
     }
     this.dirty = true;
     if (this.tracing) this._traceTransforms();
-    if (end) { this.sceneChanged(); if (this.onItemsChanged) this.onItemsChanged(); }
+    if (end) {
+      this._gz = null;
+      this.sceneChanged();
+      this._attachGizmo();
+      if (this.onItemsChanged) this.onItemsChanged();
+    }
+  }
+  /** Sposta gli oggetti scelti di (dx, dy, dz) metri, poi i vincoli. */
+  moveSelection(d, exact = false) {
+    for (const it of this.selection) {
+      it.mesh.position.add(d);
+      this._settle(it, exact);
+    }
+    if (this.tracing) this._traceTransforms();
+    this.dirty = true;
+  }
+  sizeMm(item) { const s = new THREE.Box3().setFromObject(item.mesh).getSize(new THREE.Vector3()).multiplyScalar(1000); return [s.x, s.z, s.y]; }
+  _changed() { this.sceneChanged(); this._attachGizmo(); if (this.onItemsChanged) this.onItemsChanged(); }
+  /** Rotazione di 90 gradi attorno a un asse del mondo (0 X, 1 Y, 2 Z) degli oggetti scelti, ognuno sul suo centro. */
+  rotate90(axis) {
+    if (!this.selection.length) return;
+    const ax = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)][axis];
+    for (const it of this.selection) {
+      it.mesh.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(ax, Math.PI / 2));
+      this._settle(it, true);
+    }
+    this._changed();
+  }
+  /**
+   * Appoggia: ogni oggetto scelto scende finche' tocca il piano o un altro oggetto sotto (raggi verso il basso
+   * dai suoi punti piu' bassi).
+   */
+  dropSelection() {
+    const others = this.items.filter(x => !this.selection.includes(x)).map(x => x.mesh);
+    const rc = new THREE.Raycaster();
+    rc.firstHitOnly = true;
+    const down = new THREE.Vector3(0, -1, 0), v = new THREE.Vector3();
+    // dal piu' basso al piu' alto: cosi' si puo' impilare
+    const order = [...this.selection].sort((a, b) => new THREE.Box3().setFromObject(a.mesh).min.y - new THREE.Box3().setFromObject(b.mesh).min.y);
+    for (const it of order) {
+      if (it.hang) continue;
+      it.mesh.updateMatrixWorld();
+      const P = it.pts, m = it.mesh.matrixWorld;
+      const ex = this._extent(it, false), bottom = it.mesh.position.y + ex.minY, h = new THREE.Box3().setFromObject(it.mesh).getSize(new THREE.Vector3()).y;
+      let fall = bottom; // fino al piano
+      for (let k = 0; k < P.length; k += 3) {
+        v.set(P[k], P[k + 1], P[k + 2]).applyMatrix4(m);
+        if (v.y > bottom + h * 0.35) continue; // solo i punti bassi
+        rc.set(v.clone().addScaledVector(down, -1e-5), down);
+        rc.far = fall + 1e-4;
+        const hit = rc.intersectObjects(others, false)[0];
+        if (hit) fall = Math.min(fall, hit.distance - 1e-5);
+      }
+      it.mesh.position.y -= Math.max(0, fall);
+      it.rest = it.mesh.position.y + ex.minY < 0.0008;
+      this._settle(it, true);
+      if (!others.includes(it.mesh)) others.push(it.mesh);
+    }
+    this._changed();
+  }
+  /**
+   * Allinea gli oggetti scelti come in Tinkercad. axis: 'x' | 'y' | 'z'; where: 'min' | 'mid' | 'max'
+   * (riferimento: l'ingombro di tutti gli oggetti scelti).
+   */
+  align(axis, where) {
+    if (this.selection.length < 2) return;
+    const boxes = this.selection.map(it => new THREE.Box3().setFromObject(it.mesh));
+    const all = boxes.reduce((a, b) => a.union(b), new THREE.Box3());
+    const ref = where === 'min' ? all.min[axis] : where === 'max' ? all.max[axis] : (all.min[axis] + all.max[axis]) / 2;
+    this.selection.forEach((it, i) => {
+      const b = boxes[i];
+      const cur = where === 'min' ? b.min[axis] : where === 'max' ? b.max[axis] : (b.min[axis] + b.max[axis]) / 2;
+      it.mesh.position[axis] += ref - cur;
+      if (axis === 'y') it.rest = it.mesh.position.y + this._extent(it, false).minY < 0.0008;
+      this._settle(it, true);
+    });
+    this._changed();
+  }
+  /** Appende al muro (on) o rimette sul piano gli oggetti scelti. Appeso: la faccia del piatto di stampa va al muro. */
+  setHang(on) {
+    const wz = this.hangWallZ();
+    if (wz == null) return;
+    const U = this.U;
+    for (const it of this.selection) {
+      if (it.hang === on) continue;
+      it.hang = on;
+      if (on) {
+        // la faccia che stava sul piatto (sotto) guarda il muro, il davanti del modello guarda la camera
+        it.mesh.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+        const ex = this._extent(it, true);
+        // appeso un po' sopra il piano (almeno 0,6 volte la misura di riferimento)
+        it.mesh.position.y = Math.max(it.mesh.position.y, 0.6 * U - ex.minY);
+        it.rest = false;
+      } else {
+        it.mesh.quaternion.identity();
+        it.rest = true;
+        const ex = this._extent(it, true);
+        it.mesh.position.z = wz + 0.002 - ex.minZ + 0.2 * U;
+      }
+      this._settle(it, true);
+    }
+    this._changed();
+  }
+  /**
+   * Separa un oggetto nei suoi pezzi staccati: ogni pezzo diventa un oggetto, nello stesso punto e con gli stessi
+   * colori. Restituisce i nuovi oggetti (o [] se e' un pezzo solo).
+   */
+  splitItem(item, PaintModel) {
+    const parts = item.pm.components(32);
+    if (parts.length < 2) return [];
+    item.mesh.updateMatrixWorld();
+    const out = [];
+    const toY = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
+    parts.forEach((tris, k) => {
+      const pos = new Float32Array(tris.length * 9), tri = new Uint8Array(tris.length);
+      tris.forEach((t, j) => { pos.set(item.pm.pos.subarray(t * 9, t * 9 + 9), j * 9); tri[j] = item.pm.tri[t]; });
+      const pm = new PaintModel(pos, tri, item.pm.slots.map(s => ({ ...s })));
+      // centro del pezzo (mm, Y in alto) -> punto nel mondo dell'oggetto di partenza
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos.slice(), 3));
+      g.applyMatrix4(toY); g.computeBoundingBox();
+      const c = g.boundingBox.getCenter(new THREE.Vector3());
+      g.dispose();
+      const world = c.sub(item.centerMm).multiplyScalar(0.001).applyMatrix4(item.mesh.matrixWorld);
+      const it = this.addItem({ name: `${item.name} ${k + 1}`, pm, meta: { ...item.meta }, lamp: JSON.parse(JSON.stringify(item.lamp)), q: item.mesh.quaternion.toArray(), p: [world.x, world.z], y: world.y, rest: false, hang: item.hang }, false);
+      out.push(it);
+    });
+    this.removeItem(item, false);
+    for (const it of out) { it.rest = item.rest && it.mesh.position.y + this._extent(it, true).minY < 0.0015; this._settle(it, true); }
+    this.selection = out; this.selected = out[0];
+    this._changed();
+    if (this.onSelect) this.onSelect(this.selected);
+    return out;
+  }
+  /** Unisce gli oggetti scelti in un oggetto solo (dove sono adesso), coi loro colori. */
+  mergeSelection(PaintModel) {
+    const sel = this.selection;
+    if (sel.length < 2) return null;
+    // tutto nel riferimento del mondo, in mm con Z in alto (come i file)
+    const toZ = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+    const chunks = [], tris = [], slots = [];
+    let n = 0;
+    for (const it of sel) {
+      it.mesh.updateMatrixWorld();
+      const m = new THREE.Matrix4().makeScale(1000, 1000, 1000).multiply(toZ).multiply(it.mesh.matrixWorld)
+        .multiply(new THREE.Matrix4().makeScale(0.001, 0.001, 0.001))
+        .multiply(new THREE.Matrix4().makeTranslation(-it.centerMm.x, -it.centerMm.y, -it.centerMm.z))
+        .multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(it.pm.pos.slice(), 3));
+      g.applyMatrix4(m);
+      chunks.push(g.attributes.position.array);
+      // colori: uguali (stesso nome e tinta) si uniscono
+      const map = it.pm.slots.map(s => {
+        let i = slots.findIndex(x => x.color === s.color && x.name === s.name);
+        if (i < 0 && slots.length < 64) { slots.push({ ...s }); i = slots.length - 1; }
+        return Math.max(0, i);
+      });
+      for (let t = 0; t < it.pm.n; t++) tris.push(map[it.pm.tri[t]]);
+      n += it.pm.n;
+    }
+    const pos = new Float32Array(n * 9);
+    let o = 0;
+    for (const c of chunks) { pos.set(c, o); o += c.length; }
+    const pm = new PaintModel(pos, Uint8Array.from(tris), slots);
+    // centro esatto dei vertici (mm, Z in alto -> metri, Y in alto): li' va il nuovo oggetto
+    const gb = new THREE.BufferGeometry();
+    gb.setAttribute('position', new THREE.BufferAttribute(pos.slice(), 3));
+    gb.rotateX(-Math.PI / 2); gb.computeBoundingBox();
+    const c = gb.boundingBox.getCenter(new THREE.Vector3()).multiplyScalar(0.001);
+    gb.dispose();
+    const rest = sel.some(it => it.rest);
+    const hang = sel.every(it => it.hang);
+    for (const it of [...sel]) this.removeItem(it, false);
+    const it = this.addItem({ name: sel[0].name, pm, meta: { ...sel[0].meta, bytes: null, plates: [] }, q: [0, 0, 0, 1], p: [c.x, c.z], y: c.y, rest, hang }, false);
+    this._settle(it, true);
+    this.selection = [it]; this.selected = it;
+    this._changed();
+    if (this.onSelect) this.onSelect(it);
+    return it;
   }
 
   // ---------- ambiente ----------
   setEnv(key, tint, light) {
+    const changed = key !== this.envKey;
     this.envKey = key; this.tint = tint; this.light = light;
+    // nuovo ambiente: gli appesi vanno sul suo muro, gli altri non devono stare dietro al muro
+    if (changed) for (const it of this.items) this._settle(it, true);
     this.rebuildEnv();
+    if (changed) this._attachGizmo();
   }
   /** Posizioni salvate degli oggetti da ufficio (null = attorno agli oggetti). */
   setProps(p) { this.props = p ? JSON.parse(JSON.stringify(p)) : null; }
-  resetProps() { this.props = null; this.rebuildEnv(); if (this.onItemsChanged) this.onItemsChanged(); }
+  resetProps() {
+    // rimette tazza, portapenne e quaderno attorno agli oggetti, e i muri dietro di loro
+    this.props = null; this.walls = {};
+    for (const it of this.items) this._settle(it, true);
+    this.rebuildEnv();
+    if (this.onItemsChanged) this.onItemsChanged();
+  }
+  setWalls(w) { this.walls = w ? { ...w } : {}; }
   setExposure(e) {
     this.userExposure = e;
     this._applyExposure();
@@ -361,10 +636,24 @@ export class Studio {
     if (this.tracer) this.tracer.setExposure(e);
     this.dirty = true;
   }
+  /** Ingombro degli oggetti appoggiati (quelli appesi stanno sul muro e non decidono piano e mensola). */
+  _envBox() {
+    const b = new THREE.Box3();
+    for (const it of this.items) if (!(it.hang && WALL_ENVS.includes(this.envKey))) b.union(new THREE.Box3().setFromObject(it.mesh));
+    return b.isEmpty() ? this.box.clone() : b;
+  }
+  /** Muro fermo dell'ambiente: si calcola la prima volta dietro agli oggetti appoggiati, poi resta li'. */
+  _wallZ() {
+    const k = this.envKey;
+    if (!WALL_ENVS.includes(k)) return null;
+    if (k === 'scrivania' && !this.props) this.props = defaultProps(this._envBox());
+    if (this.walls[k] == null) this.walls[k] = wallZFor(k, this.U, this._envBox(), this.props);
+    return this.walls[k];
+  }
   _envOpts(trace) {
     // gli oggetti da ufficio, la prima volta, si mettono attorno agli oggetti e poi restano dove sono
-    if (this.envKey === 'scrivania' && !this.props) this.props = defaultProps(this.box);
-    return { U: this.U, box: this.box, rxz: this.rxz, tint: this.tint, light: this.light, props: this.props, night: this.night, trace };
+    if (this.envKey === 'scrivania' && !this.props) this.props = defaultProps(this._envBox());
+    return { U: this.U, box: this._envBox(), rxz: this.rxz, tint: this.tint, light: this.light, props: this.props, night: this.night, wallZ: this._wallZ(), trace };
   }
   rebuildEnv() {
     const selProp = this.selected && this.selected.prop;
@@ -428,7 +717,8 @@ export class Studio {
   _R() { return this.box.getBoundingSphere(new THREE.Sphere()).radius; }
   /** Porta la camera su un'inquadratura { az, el, zoom, t } dell'insieme (o di un solo oggetto: only). */
   applyView(v, only = null) {
-    const box = only ? new THREE.Box3().setFromObject(only.mesh) : this.box;
+    const list = only ? (Array.isArray(only) ? only : [only]) : null;
+    const box = list ? list.reduce((b, it) => b.union(new THREE.Box3().setFromObject(it.mesh)), new THREE.Box3()) : this.box;
     const c = box.getCenter(new THREE.Vector3());
     const R = box.getBoundingSphere(new THREE.Sphere()).radius;
     const target = c.clone().add(new THREE.Vector3(...v.t).multiplyScalar(R));
@@ -487,8 +777,8 @@ export class Studio {
     this.controls.touches = tool === 'orbit' ? { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN } : { ONE: -1, TWO: THREE.TOUCH.DOLLY_ROTATE };
     this.frame.classList.toggle('painting', tool !== 'orbit');
     this.cursor.visible = false;
-    // gli anelli solo in modalita' vista
-    if (tool === 'orbit' && this.selected) this.select(this.selected); else this.tc.detach();
+    // frecce e anelli solo in modalita' vista
+    this._attachGizmo();
     this.dirty = true;
   }
   _ray(e) {
@@ -572,15 +862,24 @@ export class Studio {
         const h = this._hit(e), hp = this._hitProp(e);
         const useProp = hp && (!h || hp.dist < h.dist);
         if (!h && !useProp) return; // fuori dagli oggetti: gira la vista
-        // sull'oggetto: lo si sceglie e lo si trascina sul piano (la vista resta ferma)
+        // sull'oggetto: lo si sceglie e lo si trascina (la vista resta ferma). Shift/Ctrl: selezione multipla
         this.controls.enabled = false;
         el.setPointerCapture(e.pointerId);
-        const sel = useProp ? { prop: hp.prop } : h.item;
-        if (!this.selected || (sel.pm ? this.selected !== sel : this.selected.prop !== sel.prop)) this.select(sel);
-        const obj = useProp ? this._propObj(hp.prop) : h.item.mesh;
-        const pt = (useProp ? hp.point : h.point).y;
-        const start = onPlane(e, pt);
-        drag = { obj, y: pt, off: start ? obj.position.clone().sub(start) : new THREE.Vector3(), moved: false, prop: useProp ? hp.prop : null, hit: h };
+        const add = e.shiftKey || e.ctrlKey || e.metaKey;
+        if (useProp) {
+          if (!this.selected || this.selected.prop !== hp.prop) this.select({ prop: hp.prop });
+          const obj = this._propObj(hp.prop), start = onPlane(e, hp.point.y);
+          drag = { kind: 'prop', obj, y: hp.point.y, off: start ? obj.position.clone().sub(start) : new THREE.Vector3(), moved: false, prop: hp.prop };
+          return;
+        }
+        if (add) { this.select(h.item, true); drag = { kind: 'none', moved: false }; return; }
+        if (!this.selection.includes(h.item)) this.select(h.item);
+        else if (this.selected !== h.item) { this.selected = h.item; if (this.onSelect) this.onSelect(h.item); }
+        // il gruppo scelto scorre sul piano orizzontale (o sul muro, se l'oggetto preso e' appeso)
+        const wall = h.item.hang && this.hangWallZ() != null;
+        const plane = wall ? new THREE.Plane(new THREE.Vector3(0, 0, 1), -h.point.z) : new THREE.Plane(new THREE.Vector3(0, 1, 0), -h.point.y);
+        const start = this._ray(e).ray.intersectPlane(plane, new THREE.Vector3());
+        drag = { kind: 'items', plane, start, from: this.selection.map(it => ({ it, p: it.mesh.position.clone() })), moved: false, hit: h };
         return;
       }
       const h = this._hit(e);
@@ -596,14 +895,24 @@ export class Studio {
     });
     el.addEventListener('pointermove', e => {
       if (drag) {
-        const p = onPlane(e, drag.y);
-        if (!p) return;
+        if (drag.kind === 'none') return;
         if (!drag.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) return;
-        drag.moved = true;
-        drag.obj.position.x = p.x + drag.off.x;
-        drag.obj.position.z = p.z + drag.off.z;
-        drag.obj.updateMatrixWorld();
-        if (drag.prop) { this.props[drag.prop].x = drag.obj.position.x; this.props[drag.prop].z = drag.obj.position.z; }
+        if (drag.kind === 'prop') {
+          const p = onPlane(e, drag.y);
+          if (!p) return;
+          drag.moved = true;
+          drag.obj.position.x = p.x + drag.off.x;
+          drag.obj.position.z = p.z + drag.off.z;
+          drag.obj.updateMatrixWorld();
+          this.props[drag.prop].x = drag.obj.position.x; this.props[drag.prop].z = drag.obj.position.z;
+        } else {
+          const p = drag.start && this._ray(e).ray.intersectPlane(drag.plane, new THREE.Vector3());
+          if (!p) return;
+          drag.moved = true;
+          const d = p.sub(drag.start);
+          for (const { it, p: p0 } of drag.from) { it.mesh.position.copy(p0).add(d); this._settle(it, false); }
+          this._attachGizmo();
+        }
         this.dirty = true;
         if (this.tracing) this._traceTransforms();
         return;
@@ -619,9 +928,12 @@ export class Studio {
         const d = drag;
         drag = null;
         this.controls.enabled = true;
-        if (d.moved) { this.sceneChanged(); if (this.onItemsChanged) this.onItemsChanged(); }
+        if (d.moved) {
+          if (d.kind === 'items') for (const { it } of d.from) this._settle(it, true);
+          this._changed();
+        }
         // clic senza spostare su un modello: si sceglie anche il colore sotto il puntatore
-        else if (d.hit && !d.prop && this.onPick) this.onPick(d.hit.item.pm.tri[d.hit.tri]);
+        else if (d.hit && d.kind === 'items' && this.onPick) this.onPick(d.hit.item.pm.tri[d.hit.tri]);
         down = null;
         return;
       }
@@ -659,6 +971,7 @@ export class Studio {
     this.tracer.stop();
     this.renderer.domElement.style.visibility = '';
     this.tc.getHelper().visible = true;
+    this._attachGizmo();
     this.dirty = true;
   }
   setSamples(n) { if (this.traceOpts) this.traceOpts.samples = n; if (this.tracing) this.tracer.setSamples(n); }

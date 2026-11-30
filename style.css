@@ -122,6 +122,11 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .campad .up { grid-area: up; } .campad .dn { grid-area: dn; } .campad .lt { grid-area: lt; } .campad .rt { grid-area: rt; }
 .campad .zi { grid-area: zi; font-size: 19px; font-weight: 600; } .campad .zo { grid-area: zo; font-size: 19px; font-weight: 600; }
 #nightSeg { margin-top: 10px; }
+#gizmoSeg { margin: 8px 0 2px; }
+.align { display: grid; grid-template-columns: 1fr 40px 40px 40px; gap: 4px; align-items: center; font-size: 12.5px; color: var(--muted); }
+.align button { height: 32px; border: 1px solid var(--line); background: #fff; border-radius: 7px; cursor: pointer; font-size: 15px; }
+.align button:hover { border-color: var(--accent); background: var(--accent-soft); }
+#hangRow { margin: 8px 0; }
 #lampBox { margin: 6px 0 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fbfaf7; }
 .slot .dif { border: 0; background: transparent; font-size: 15px; padding: 2px 4px; border-radius: 6px; cursor: pointer; filter: grayscale(1); opacity: 0.35; }
 .slot .dif.on { filter: none; opacity: 1; background: #fff3bf; }

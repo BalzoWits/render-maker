@@ -1,7 +1,7 @@
 // Colori del modello come in Bambu Studio: ogni triangolo ha il suo colore (slot = filamento).
 // Pennello (sfera attorno al punto toccato), secchiello (riempie fino agli spigoli piu' netti dell'angolo scelto),
 // divisione di un colore nei suoi pezzi staccati, annulla/ripeti.
-import { weld, DEFAULT_COLOR } from './loaders.js?v=mx36m8io';
+import { weld, DEFAULT_COLOR } from './loaders.js?v=mx382q0m';
 
 const MAX_SLOTS = 64;
 const MAX_UNDO = 20;
@@ -131,6 +131,28 @@ export class PaintModel {
     let changed = 0;
     for (const t of tris) if (this.tri[t] !== slot) { this.tri[t] = slot; changed++; }
     return changed;
+  }
+  /**
+   * Pezzi staccati di tutto il modello (per Separa): elenchi di triangoli, dal piu' grande. Oltre "max" pezzi
+   * i piu' piccoli finiscono insieme nell'ultimo.
+   */
+  components(max = 32) {
+    const adj = this.adjacency();
+    const comp = new Int32Array(this.n).fill(-1);
+    const lists = [];
+    for (let s = 0; s < this.n; s++) {
+      if (comp[s] >= 0) continue;
+      const id = lists.length, list = [];
+      const stack = [s]; comp[s] = id;
+      while (stack.length) {
+        const t = stack.pop(); list.push(t);
+        for (let e = 0; e < 3; e++) { const u = adj[t * 3 + e]; if (u >= 0 && comp[u] < 0) { comp[u] = id; stack.push(u); } }
+      }
+      lists.push(list);
+    }
+    lists.sort((a, b) => b.length - a.length);
+    if (lists.length > max) { const rest = lists.splice(max - 1).flat(); lists.push(rest); }
+    return lists;
   }
   /** Divide i triangoli di uno slot nei pezzi staccati: il pezzo piu' grande resta, gli altri diventano slot nuovi. */
   splitSlot(i) {

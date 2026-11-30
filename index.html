@@ -7,7 +7,7 @@
 <meta name="description" content="Render fotorealistici dei modelli per la stampa 3D (STL, 3MF, OBJ) da pubblicare su MakerWorld: ambienti, inquadrature, colori dei filamenti. Tutto nel browser.">
 <meta name="theme-color" content="#f6f5f2">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f343b'/%3E%3Cpath d='M16 7l8 4.5v9L16 25l-8-4.5v-9z M8 11.5l8 4.5 8-4.5 M16 16v9' fill='none' stroke='%23f6f5f2' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=mx36m8io">
+<link rel="stylesheet" href="style.css?v=mx382q0m">
 <script type="importmap">
 { "imports": {
   "three": "./lib/three.module.js",
@@ -105,11 +105,29 @@
       <button type="button" class="btn" id="itemDup" title="Duplica l'oggetto scelto, coi suoi colori">Duplica</button>
       <button type="button" class="btn" id="itemDel" title="Toglie l'oggetto scelto dalla scena">Elimina</button>
     </div>
+    <div class="seg full" id="gizmoSeg">
+      <button type="button" data-g="translate" title="Frecce: sposta gli oggetti scelti, anche in altezza (M)">✥ Sposta</button>
+      <button type="button" data-g="rotate" title="Anelli: ruota gli oggetti scelti (R)">⟳ Ruota</button>
+    </div>
     <div class="row">
       <button type="button" class="btn" data-rot="0" title="Ruota di 90° attorno all'asse X">X 90°</button>
       <button type="button" class="btn" data-rot="1" title="Gira di 90° su se stesso">Y 90°</button>
       <button type="button" class="btn" data-rot="2" title="Ruota di 90° attorno all'asse Z">Z 90°</button>
-      <button type="button" class="btn" id="itemFrame" title="Inquadra solo l'oggetto scelto">Inquadra</button>
+      <button type="button" class="btn" id="itemDrop" title="Fa scendere gli oggetti scelti sul piano o sull'oggetto che hanno sotto (D)">Appoggia</button>
+    </div>
+    <div class="row">
+      <button type="button" class="btn" id="itemSplit" title="Divide l'oggetto nei suoi pezzi staccati, da spostare uno per uno">Separa</button>
+      <button type="button" class="btn" id="itemMerge" title="Unisce gli oggetti scelti in uno solo, dove sono adesso">Unisci</button>
+      <button type="button" class="btn" id="itemFrame" title="Inquadra solo gli oggetti scelti">Inquadra</button>
+    </div>
+    <label class="check" id="hangRow" hidden><input type="checkbox" id="itemHang"> Appendi al muro</label>
+    <div id="alignBox" hidden>
+      <p class="note">Allinea gli oggetti scelti:</p>
+      <div class="align">
+        <span>Larghezza</span><button type="button" data-al="x,min" title="A sinistra">⇤</button><button type="button" data-al="x,mid" title="Al centro">⇹</button><button type="button" data-al="x,max" title="A destra">⇥</button>
+        <span>Profondità</span><button type="button" data-al="z,min" title="Dietro">⤒</button><button type="button" data-al="z,mid" title="Al centro">⇳</button><button type="button" data-al="z,max" title="Davanti">⤓</button>
+        <span>Altezza</span><button type="button" data-al="y,min" title="In basso">▁</button><button type="button" data-al="y,mid" title="Al centro">▄</button><button type="button" data-al="y,max" title="In alto">▔</button>
+      </div>
     </div>
     <button type="button" class="btn ghost small" id="propsReset" hidden title="Rimette tazza, portapenne e quaderno attorno agli oggetti">Rimetti a posto gli oggetti della scrivania</button>
     <p class="note" id="itemNote"></p>
@@ -172,6 +190,6 @@
 
 <div id="toast" class="toast"></div>
 <input type="file" id="fileModel" accept=".stl,.3mf,.obj" hidden>
-<script type="module" src="js/app.js?v=mx36m8io"></script>
+<script type="module" src="js/app.js?v=mx382q0m"></script>
 </body>
 </html>
