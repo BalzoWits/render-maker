@@ -140,16 +140,19 @@ def silk(mat, finitura):
     rilievo(mat, b, 0.06, 0.00004, immagine=False, bevel=0.0004, rumore=4000)
 
 
-def vetro(mat, finitura):
-    """Plastica trasparente (PETG/resina): trasmissione, rugosita' dalla finitura, tinta che cresce con lo spessore."""
+def vetro(mat, finitura, trasparenza=0.85):
+    """
+    Plastica trasparente (PETG/resina): trasmissione (quanto e' trasparente), rugosita' dalla finitura,
+    tinta che cresce con lo spessore.
+    """
     b = principled(mat)
     out = uscita(mat)
     if b is None or out is None:
         return
     colore = tuple(ingresso(b, 'Base Color').default_value)
-    # in superficie quasi bianco (la tinta la da' lo spessore, come un vetro colorato)
-    imposta(b, tuple(0.55 + 0.45 * c for c in colore[:3]) + (1.0,), 'Base Color')
-    imposta(b, 1.0, 'Transmission Weight', 'Transmission')
+    # molto trasparente: in superficie quasi bianco (la tinta la da' lo spessore); poco: il colore pieno
+    imposta(b, tuple(c + (0.55 + 0.45 * c - c) * trasparenza for c in colore[:3]) + (1.0,), 'Base Color')
+    imposta(b, trasparenza, 'Transmission Weight', 'Transmission')
     imposta(b, 0.02 + 0.45 * finitura, 'Roughness')
     imposta(b, 1.5, 'IOR')
     imposta(b, 0.0, 'Subsurface Weight', 'Subsurface')
@@ -218,7 +221,7 @@ def materiali(cfg):
         elif n.startswith('RM silk'):
             silk(m, f)
         elif n.startswith('RM vetro'):
-            vetro(m, f)
+            vetro(m, f, cerca(cfg.get('transps', {}), n, 0.85))
         elif n.startswith('RM metallo'):
             metallo(m, f)
         else:

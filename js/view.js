@@ -5,8 +5,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
-import { buildEnv, defaultProps, ENVS, WALL_ENVS, wallZFor } from './envs.js?v=mx3e43dq';
-import { createTracer } from './tracer.js?v=mx3e43dq';
+import { buildEnv, defaultProps, ENVS, WALL_ENVS, wallZFor } from './envs.js?v=mx3fxrwb';
+import { createTracer } from './tracer.js?v=mx3fxrwb';
 
 const FOV = 30;
 const deg = d => d * Math.PI / 180, rad2deg = r => r * 180 / Math.PI;
@@ -66,7 +66,8 @@ export function matParams(slot) {
   const f = slot.finish ?? 0.5;
   switch (slot.mat) {
     case 'silk': return { roughness: 0.06 + 0.3 * f, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.03 + 0.2 * f, transmission: 0 };
-    case 'clear': return { roughness: 0.02 + 0.45 * f, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, transmission: 1, ior: 1.5 };
+    // transp: quanto e' trasparente (1 = limpido, 0 = pieno)
+    case 'clear': return { roughness: 0.02 + 0.45 * f, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, transmission: slot.transp ?? 0.85, ior: 1.5 };
     case 'metal': return { roughness: 0.08 + 0.45 * f, metalness: 1, clearcoat: 0, clearcoatRoughness: 0, transmission: 0 };
     default: return { roughness: 0.25 + 0.35 * f, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, transmission: 0 };
   }
@@ -207,6 +208,13 @@ export class Studio {
     this.walls = {};
     this.select(null);
   }
+  /** Rimette posizione, rotazione e stato (appoggiato/appeso) salvati con itemPose (passo indietro). */
+  setPose(item, s) {
+    item.mesh.quaternion.fromArray(s.q);
+    item.mesh.position.set(s.p[0], s.y ?? item.mesh.position.y, s.p[1]);
+    item.rest = s.rest !== false; item.hang = !!s.hang;
+    item.mesh.updateMatrixWorld();
+  }
   /** Stato salvabile di un oggetto: posizione (anche l'altezza), rotazione, appoggiato o appeso. */
   itemPose(item) { return { q: item.mesh.quaternion.toArray(), p: [item.mesh.position.x, item.mesh.position.z], y: item.mesh.position.y, rest: item.rest, hang: item.hang }; }
 
@@ -324,7 +332,7 @@ export class Studio {
     attr.needsUpdate = true;
     // materiale di ogni colore (anteprima): ruvidita', metallo, trasparenza
     const pbrAttr = item.mesh.geometry.attributes.pbr, pb = pbrAttr.array;
-    const pp = pm.slots.map(s => { const p = matParams(s); return [p.roughness, p.metalness, p.transmission ? 1 : 0]; });
+    const pp = pm.slots.map(s => { const p = matParams(s); return [p.roughness, p.metalness, p.transmission]; });
     for (let t = 0, o = 0; t < pm.n; t++, o += 9) {
       const p = pp[tri[t]] || pp[0];
       for (let v = 0; v < 9; v += 3) { pb[o + v] = p[0]; pb[o + v + 1] = p[1]; pb[o + v + 2] = p[2]; }
@@ -377,12 +385,13 @@ export class Studio {
     if (this.tracing && it.traceMats && it.traceMats[i]) { it.traceMats[i].color.set(color); applyMat(it.traceMats[i], it.pm.slots[i]); this.tracer.updateMaterials(); }
   }
   /** Materiale (plastic | silk | clear | metal) e finitura (0 lucida .. 1 satinata) di un colore dell'oggetto scelto. */
-  setSlotMat(i, mat, finish) {
+  setSlotMat(i, mat, finish, transp) {
     const it = this.selItem();
     if (!it || !it.pm.slots[i]) return;
     const s = it.pm.slots[i];
     if (mat != null) s.mat = mat;
     if (finish != null) s.finish = finish;
+    if (transp != null) s.transp = transp;
     this.updateColors(it);
     if (this.tracing) {
       // trasparente o no cambia il tipo di superficie: si rifa' la scena; se no basta aggiornare i materiali
@@ -796,6 +805,38 @@ export class Studio {
     this.dirty = true;
     if (this.tracing) this._syncTrace(true);
   }
+  /** Angoli della camera attorno al punto guardato: { az, el } in gradi (az 0 = davanti, positivo = da destra). */
+  camAngles() {
+    const d = this.camera.position.clone().sub(this.controls.target).normalize();
+    return { az: rad2deg(Math.atan2(d.x, d.z)), el: rad2deg(Math.asin(Math.max(-1, Math.min(1, d.y)))) };
+  }
+  /**
+   * Gira la camera attorno al punto guardato fino agli angoli dati (stessa distanza), con una breve animazione.
+   * Rispetta i limiti dell'ambiente (davanti a un muro) e l'orizzonte.
+   */
+  orbitTo(az, el, animate = true) {
+    const lim = ENVS[this.envKey] && ENVS[this.envKey].maxAz;
+    if (lim) az = Math.max(-lim, Math.min(lim, az));
+    el = Math.max(1.5, Math.min(88.5, el)); // sopra il piano e non esattamente dall'alto (camera instabile)
+    const t = this.controls.target, dist = this.camera.position.distanceTo(t);
+    const from = this.camAngles();
+    let daz = ((az - from.az + 540) % 360) - 180;
+    const set = (a, e) => {
+      this.camera.position.set(Math.sin(deg(a)) * Math.cos(deg(e)), Math.sin(deg(e)), Math.cos(deg(a)) * Math.cos(deg(e))).multiplyScalar(dist).add(t);
+      this.camera.lookAt(t);
+      this.controls.update();
+      this.dirty = true;
+      if (this.onCameraChange) this.onCameraChange();
+    };
+    if (!animate) { set(from.az + daz, el); return; }
+    const t0 = performance.now(), D = 280;
+    const step = () => {
+      const k = Math.min(1, (performance.now() - t0) / D), s = k * k * (3 - 2 * k);
+      set(from.az + daz * s, from.el + (el - from.el) * s);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    step();
+  }
   /**
    * Frecce: sposta camera e punto guardato insieme (dx destra/sinistra, dy su/giu', in frazioni della distanza),
    * oppure avvicina/allontana (zoom < 1 avvicina).
@@ -920,6 +961,8 @@ export class Studio {
       if (e.button !== 0) return;
       // sugli anelli di rotazione decidono loro
       if (this.tool === 'orbit' && this.tc.axis) return;
+      // Alt: si gira la vista anche partendo sopra un oggetto
+      if (this.tool === 'orbit' && e.altKey) return;
       if (this.tool === 'orbit') {
         const h = this._hit(e), hp = this._hitProp(e);
         const useProp = hp && (!h || hp.dist < h.dist);
@@ -985,6 +1028,11 @@ export class Studio {
       if (painting && h && this.onBrush) this.onBrush(this._brushTris(h));
     });
     el.addEventListener('pointerleave', () => { if (!painting) placeCursor(null); });
+    // la vista torna sempre libera a fine clic (anche se il puntatore si perde o qualcosa si interrompe)
+    const release = () => { if (!this.tc.dragging) this.controls.enabled = true; };
+    el.addEventListener('pointercancel', () => { drag = null; painting = false; release(); });
+    el.addEventListener('lostpointercapture', () => { if (drag && !drag.moved) drag = null; release(); });
+    window.addEventListener('pointerup', release);
     el.addEventListener('pointerup', e => {
       if (drag) {
         const d = drag;
@@ -1138,6 +1186,21 @@ export class Studio {
     if (this._rotPending && this.tracing) { this._rotPending = false; this._traceAz = this.traceEnv.group.rotation.y; this.tracer.updateTransforms(); }
   }
 
+  /** Miniatura della scena per l'elenco dei progetti (JPEG piccolo), senza frecce ne' cursore. */
+  thumb() {
+    if (!this.items.length) return null;
+    try {
+      const h = this.tc.getHelper(), hv = h.visible, cv = this.cursor.visible;
+      h.visible = false; this.cursor.visible = false;
+      this.renderer.render(this.scene, this.camera);
+      const c = document.createElement('canvas');
+      c.width = 160; c.height = Math.round(160 * this.size.h / this.size.w);
+      c.getContext('2d').drawImage(this.renderer.domElement, 0, 0, c.width, c.height);
+      h.visible = hv; this.cursor.visible = cv;
+      this.dirty = true;
+      return c.toDataURL('image/jpeg', 0.72);
+    } catch (e) { return null; }
+  }
   /** Sagoma degli oggetti (0..1 per pixel, antialias) alla dimensione dell'immagine: per il "solo ombra". */
   renderMask() {
     const { w, h } = this.size;

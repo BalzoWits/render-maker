@@ -7,7 +7,7 @@
 <meta name="description" content="Render fotorealistici dei modelli per la stampa 3D (STL, 3MF, OBJ) da pubblicare su MakerWorld: ambienti, inquadrature, colori dei filamenti. Tutto nel browser.">
 <meta name="theme-color" content="#f6f5f2">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f343b'/%3E%3Cpath d='M16 7l8 4.5v9L16 25l-8-4.5v-9z M8 11.5l8 4.5 8-4.5 M16 16v9' fill='none' stroke='%23f6f5f2' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=mx3e43dq">
+<link rel="stylesheet" href="style.css?v=mx3fxrwb">
 <script type="importmap">
 { "imports": {
   "three": "./lib/three.module.js",
@@ -28,7 +28,13 @@
     <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#2f343b"/><path d="M16 7l8 4.5v9L16 25l-8-4.5v-9z M8 11.5l8 4.5 8-4.5 M16 16v9" fill="none" stroke="#f6f5f2" stroke-width="2" stroke-linejoin="round"/></svg>
     <span>Render Maker</span>
   </div>
-  <button type="button" class="btn" id="btnOpen" title="Apri un modello STL, 3MF o OBJ">
+  <button type="button" class="btn ghost" id="btnProjects" title="Tutti i progetti, nuovo progetto, importa ed esporta (.rmk)">
+    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="lbl">Progetti</span>
+  </button>
+  <button type="button" class="projname" id="projName" title="Rinomina il progetto">…</button>
+  <button type="button" class="btn ghost icon hist" id="btnUndo" title="Passo indietro (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+  <button type="button" class="btn ghost icon hist" id="btnRedo" title="Passo avanti (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+  <button type="button" class="btn" id="btnOpen" title="Apri un modello STL, 3MF o OBJ (sostituisce quelli del progetto)">
     <svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/></svg><span class="lbl">Apri modello</span>
   </button>
   <div class="modelinfo" id="modelInfo"></div>
@@ -45,7 +51,10 @@
   <button type="button" class="primary" id="btnSave" title="Render e salvataggio dell'immagine (PNG)">
     <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 17v3h16v-3"/></svg><span class="lbl">Salva immagine</span>
   </button>
+  <button type="button" class="cloudbtn out" id="btnCloud" title="Accedi con Google per salvare i progetti online"></button>
 </header>
+<div id="modal" class="modal" hidden><div class="modal-box" id="modalBox"></div></div>
+<input type="file" id="fileProject" accept=".rmk" hidden>
 
 <div class="main">
   <div class="stage" id="stage">
@@ -141,12 +150,7 @@
       </div>
     </div>
 
-    <h3 class="h3row">Colori
-      <span class="undo">
-        <button type="button" class="btn ghost icon" id="btnUndo" title="Annulla (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
-        <button type="button" class="btn ghost icon" id="btnRedo" title="Ripeti (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
-      </span>
-    </h3>
+    <h3>Colori</h3>
     <div class="seg full tools3" id="toolSeg">
       <button type="button" data-tool="orbit" title="Vista: ruota e scegli una parte col clic (V)"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9M12 3l3 3-3 3"/><circle cx="12" cy="12" r="2"/></svg>Vista</button>
       <button type="button" data-tool="brush" title="Pennello: dipingi col colore scelto (B)"><svg viewBox="0 0 24 24"><path d="M14 4l6 6-8 8H6v-6z M4 20c2 0 3-1 3-3"/></svg>Pennello</button>
@@ -167,6 +171,7 @@
         <option value="plastic">Plastica</option><option value="silk">Plastica lucida (silk)</option>
         <option value="clear">Trasparente</option><option value="metal">Metallizzato</option></select></div>
       <div class="field"><span>Finitura</span><input type="range" id="slotFin" min="0" max="100" step="1"><b class="val" id="finVal"></b></div>
+      <div class="field" id="transpRow"><span>Trasparenza</span><input type="range" id="slotTransp" min="0" max="100" step="1"><b class="val" id="transpVal"></b></div>
     </div>
     <div class="sw" id="palette"></div>
     <div class="row" id="slotTools">
@@ -196,6 +201,6 @@
 
 <div id="toast" class="toast"></div>
 <input type="file" id="fileModel" accept=".stl,.3mf,.obj" hidden>
-<script type="module" src="js/app.js?v=mx3e43dq"></script>
+<script type="module" src="js/app.js?v=mx3fxrwb"></script>
 </body>
 </html>

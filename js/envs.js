@@ -5,7 +5,7 @@
 // Unita': metri. Il modello e' centrato in X/Z e appoggiato su Y = 0. U = misura di riferimento del modello.
 import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { texture } from './textures.js?v=mx3e43dq';
+import { texture } from './textures.js?v=mx3fxrwb';
 
 let rectReady = false;
 export const NIGHT = 0.06; // luci dell'ambiente di sera

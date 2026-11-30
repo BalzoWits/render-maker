@@ -4,8 +4,8 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { zipSync, strToU8 } from 'three/addons/libs/fflate.module.js';
-import { buildEnv, ENVS } from './envs.js?v=mx3e43dq';
-import { kelvinColor } from './view.js?v=mx3e43dq';
+import { buildEnv, ENVS } from './envs.js?v=mx3fxrwb';
+import { kelvinColor } from './view.js?v=mx3fxrwb';
 
 const CATCHER = 'Fondale ombra';
 // cieli HDRI di Poly Haven (CC0) che lo script scarica: studio per i fondali, interno con finestre per le
@@ -104,7 +104,7 @@ export async function exportBlender(studio, o) {
   // i nomi dei materiali dicono allo script che cosa sono: "RM PLA ..." plastica, "RM diffusore ..." plastica
   // traslucida di una lampada (con la sua densita' di diffusione in cfg.diffusers)
   // "RM silk", "RM vetro", "RM metallo": materiali dei colori; cfg.finishes: finitura (0 lucida .. 1 satinata)
-  const diffusers = {}, lamps = [], finishes = {};
+  const diffusers = {}, lamps = [], finishes = {}, transps = {};
   studio.items.forEach((it, k) => {
     const g = new THREE.Group();
     g.name = it.name;
@@ -121,6 +121,7 @@ export async function exportBlender(studio, o) {
       m.material.name = `RM ${kind} ${k + 1}.${i + 1} ${m.material.color.getHexString()}`;
       if (dif) diffusers[m.material.name] = { density: scatterDensity(it) };
       finishes[m.material.name] = slot.finish ?? 0.5;
+      if (slot.mat === 'clear') transps[m.material.name] = slot.transp ?? 0.85;
       g.add(m);
     }
     objs.add(g);
@@ -149,6 +150,7 @@ export async function exportBlender(studio, o) {
     lamps,
     diffusers,
     finishes,
+    transps,
     night: !!studio.night,
     world: { strength: env.envIntensity, rotation: env.group.rotation.y, hdri: HDRI[studio.envKey] || null },
     environment: ENVS[studio.envKey].name,
