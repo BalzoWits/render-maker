@@ -6,8 +6,8 @@
 //   blobs/<codice>   = { size, n, c: { 0: base64, ... } }   modelli compressi, a pezzi da 4 MB, uno per contenuto
 // "rev" cresce a ogni salvataggio: se online c'e' una versione piu' nuova di quella su cui si e' lavorato,
 // si chiede quale tenere.
-import { firebaseConfig } from './firebase-config.js?v=mx3fxrwb';
-import { b64, unb64 } from './projects.js?v=mx3fxrwb';
+import { firebaseConfig } from './firebase-config.js?v=mxoln2tw';
+import { b64, unb64 } from './projects.js?v=mxoln2tw';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const CHUNK = 4 * 1024 * 1024;
@@ -75,15 +75,21 @@ export class Cloud {
     }
     await this.D.update(this.R(`blobs/${hash}`), { n, size: bytes.length });
   }
-  /** Prende la versione successiva solo se online c'e' ancora quella attesa. */
+  /**
+   * Prende la versione successiva solo se online c'e' ancora quella attesa.
+   * Attenzione: Firebase chiama la funzione una prima volta con la copia locale, che all'inizio e' vuota (null)
+   * anche se online il progetto c'e'. Con null non si rinuncia: si propone il valore e Firebase, se online e'
+   * diverso, richiama la funzione col valore vero (solo allora si decide se c'e' davvero un conflitto).
+   */
   async claim(id, expectRev, meta) {
     let remote = null;
     const res = await this.D.runTransaction(this.R(`meta/${id}`), cur => {
       remote = cur;
-      if (((cur && cur.rev) || 0) !== expectRev) return undefined;
+      if (cur !== null && (cur.rev || 0) !== expectRev) return undefined;
       return { ...meta, rev: expectRev + 1 };
     }, { applyLocally: false });
-    return res.committed ? { ok: true, rev: expectRev + 1 } : { ok: false, remote: res.snapshot.val() || remote };
+    if (res.committed) return { ok: true, rev: (res.snapshot.val() || {}).rev || expectRev + 1 };
+    return { ok: false, remote: res.snapshot.val() || remote };
   }
   putDoc(id, rev, doc) { return this.D.set(this.R(`data/${id}`), { rev, json: JSON.stringify(doc) }); }
   async remove(id) { await this.D.remove(this.R(`data/${id}`)); await this.D.remove(this.R(`meta/${id}`)); }

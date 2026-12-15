@@ -1,16 +1,16 @@
 // Render Maker: pannelli, apertura dei file, render e salvataggio delle immagini.
 import { zipSync } from 'three/addons/libs/fflate.module.js';
-import { Studio, DEFAULT_VIEWS } from './view.js?v=mx3fxrwb';
+import { Studio, DEFAULT_VIEWS } from './view.js?v=mxoln2tw';
 import * as THREE from 'three';
-import { ENVS, ENV_THUMBS, PROP_NAMES, WALL_ENVS } from './envs.js?v=mx3fxrwb';
-import { loadModel } from './loaders.js?v=mx3fxrwb';
-import { Cloud } from './cloud.js?v=mx3fxrwb';
-import { listProjects, loadProject, saveProject, deleteProject, getBlob, putBlob, serialize, deserialize, storeBlobs, exportFile, importFile, newId } from './projects.js?v=mx3fxrwb';
-import { ViewCube } from './viewcube.js?v=mx3fxrwb';
-import { ColorWheel } from './colorwheel.js?v=mx3fxrwb';
-import { exportBlender } from './blender.js?v=mx3fxrwb';
-import { PaintModel } from './paint.js?v=mx3fxrwb';
-import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mx3fxrwb';
+import { ENVS, ENV_THUMBS, PROP_NAMES, WALL_ENVS } from './envs.js?v=mxoln2tw';
+import { loadModel } from './loaders.js?v=mxoln2tw';
+import { Cloud } from './cloud.js?v=mxoln2tw';
+import { listProjects, loadProject, saveProject, deleteProject, getBlob, putBlob, serialize, deserialize, storeBlobs, exportFile, importFile, newId } from './projects.js?v=mxoln2tw';
+import { ViewCube } from './viewcube.js?v=mxoln2tw';
+import { ColorWheel } from './colorwheel.js?v=mxoln2tw';
+import { exportBlender } from './blender.js?v=mxoln2tw';
+import { PaintModel } from './paint.js?v=mxoln2tw';
+import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mxoln2tw';
 
 const $ = id => document.getElementById(id);
 
@@ -851,7 +851,9 @@ async function saveNow() {
   const { doc, blobs } = await serialize(studio, projectSettings(), project.name);
   await storeBlobs(blobs);
   const prev = await loadProject(project.id);
-  await saveProject({ id: project.id, name: project.name, doc, rev: prev ? prev.rev || 0 : 0, dirty: true, remoteOnly: false, thumb: studio.thumb() || (prev && prev.thumb) || null });
+  // la versione online piu' alta gia' vista (un salvataggio online puo' finire proprio in mezzo)
+  const rev = Math.max(prev ? prev.rev || 0 : 0, knownRev.get(project.id) || 0);
+  await saveProject({ id: project.id, name: project.name, doc, rev, dirty: true, remoteOnly: false, thumb: studio.thumb() || (prev && prev.thumb) || null });
   if (S.project !== project.id) { S.project = project.id; lsSet('rm.settings', S); }
   schedulePush(project.id);
   if (!$('modal').hidden) renderProjects();
@@ -915,6 +917,7 @@ $('projName').onclick = async () => {
 
 // online: carica i modelli che mancano, poi la scena (col numero di versione)
 const pushT = new Map();
+var knownRev = new Map(); // progetto -> ultima versione online confermata
 let pushing = false;
 function schedulePush(id, delay = 2500) {
   if (!cloud.user) return;
@@ -946,9 +949,10 @@ async function push(id) {
       if (!res.ok) throw new Error('Il progetto è cambiato di nuovo online: riprova');
     }
     await cloud.putDoc(id, res.rev, rec.doc);
+    knownRev.set(id, res.rev);
     const now = await loadProject(id);
     const still = now && now.updated !== rec.updated;
-    await saveProject({ ...(now || rec), rev: res.rev, dirty: !!still, staleRev: null }, { keepTime: true });
+    await saveProject({ ...(now || rec), rev: Math.max(res.rev, (now && now.rev) || 0), dirty: !!still, staleRev: null }, { keepTime: true });
     cloud.status('ok');
     if (still) schedulePush(id, 800);
   } catch (e) { console.warn(e); cloud.status(navigator.onLine ? 'error' : 'offline', e.message); }

@@ -5,8 +5,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
-import { buildEnv, defaultProps, ENVS, WALL_ENVS, wallZFor } from './envs.js?v=mx3fxrwb';
-import { createTracer } from './tracer.js?v=mx3fxrwb';
+import { buildEnv, defaultProps, ENVS, WALL_ENVS, wallZFor } from './envs.js?v=mxoln2tw';
+import { createTracer } from './tracer.js?v=mxoln2tw';
 
 const FOV = 30;
 const deg = d => d * Math.PI / 180, rad2deg = r => r * 180 / Math.PI;
