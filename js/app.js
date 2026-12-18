@@ -1,16 +1,16 @@
 // Render Maker: pannelli, apertura dei file, render e salvataggio delle immagini.
 import { zipSync } from 'three/addons/libs/fflate.module.js';
-import { Studio, DEFAULT_VIEWS } from './view.js?v=mxoln2tw';
+import { Studio, DEFAULT_VIEWS } from './view.js?v=mxszuxem';
 import * as THREE from 'three';
-import { ENVS, ENV_THUMBS, PROP_NAMES, WALL_ENVS } from './envs.js?v=mxoln2tw';
-import { loadModel } from './loaders.js?v=mxoln2tw';
-import { Cloud } from './cloud.js?v=mxoln2tw';
-import { listProjects, loadProject, saveProject, deleteProject, getBlob, putBlob, serialize, deserialize, storeBlobs, exportFile, importFile, newId } from './projects.js?v=mxoln2tw';
-import { ViewCube } from './viewcube.js?v=mxoln2tw';
-import { ColorWheel } from './colorwheel.js?v=mxoln2tw';
-import { exportBlender } from './blender.js?v=mxoln2tw';
-import { PaintModel } from './paint.js?v=mxoln2tw';
-import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mxoln2tw';
+import { ENVS, ENV_THUMBS, PROP_NAMES, WALL_ENVS } from './envs.js?v=mxszuxem';
+import { loadModel } from './loaders.js?v=mxszuxem';
+import { Cloud } from './cloud.js?v=mxszuxem';
+import { listProjects, loadProject, saveProject, deleteProject, getBlob, putBlob, serialize, deserialize, storeBlobs, exportFile, importFile, newId } from './projects.js?v=mxszuxem';
+import { ViewCube } from './viewcube.js?v=mxszuxem';
+import { ColorWheel } from './colorwheel.js?v=mxszuxem';
+import { exportBlender } from './blender.js?v=mxszuxem';
+import { PaintModel } from './paint.js?v=mxszuxem';
+import { idbGet, idbSet, lsGet, lsSet } from './store.js?v=mxszuxem';
 
 const $ = id => document.getElementById(id);
 

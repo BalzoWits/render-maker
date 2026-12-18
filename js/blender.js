@@ -4,8 +4,8 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { zipSync, strToU8 } from 'three/addons/libs/fflate.module.js';
-import { buildEnv, ENVS } from './envs.js?v=mxoln2tw';
-import { kelvinColor } from './view.js?v=mxoln2tw';
+import { buildEnv, ENVS } from './envs.js?v=mxszuxem';
+import { kelvinColor } from './view.js?v=mxszuxem';
 
 const CATCHER = 'Fondale ombra';
 // cieli HDRI di Poly Haven (CC0) che lo script scarica: studio per i fondali, interno con finestre per le

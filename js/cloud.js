@@ -6,8 +6,8 @@
 //   blobs/<codice>   = { size, n, c: { 0: base64, ... } }   modelli compressi, a pezzi da 4 MB, uno per contenuto
 // "rev" cresce a ogni salvataggio: se online c'e' una versione piu' nuova di quella su cui si e' lavorato,
 // si chiede quale tenere.
-import { firebaseConfig } from './firebase-config.js?v=mxoln2tw';
-import { b64, unb64 } from './projects.js?v=mxoln2tw';
+import { firebaseConfig } from './firebase-config.js?v=mxszuxem';
+import { b64, unb64 } from './projects.js?v=mxszuxem';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const CHUNK = 4 * 1024 * 1024;
